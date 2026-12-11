@@ -18,6 +18,7 @@ namespace GamePowerRgbStudio
         private readonly AmbilightEngine _ambilight = new AmbilightEngine();
         private readonly SystemAudioMeter _audioMeter = new SystemAudioMeter();
         private readonly SystemLoadMonitor _cpuMonitor = new SystemLoadMonitor();
+        private readonly SteamGsiServer _gsiServer = new SteamGsiServer();
         private readonly Random _rng = new Random();
         private readonly bool _startMinimized;
 
@@ -100,7 +101,7 @@ namespace GamePowerRgbStudio
 
         private static readonly string[] AllModes = new[]
         {
-            "Solid", "Breathing", "Rainbow", "DualPulse", "Fire", "Audio", "CpuLoad", "Ambilight", "Off"
+            "Solid", "Breathing", "Rainbow", "DualPulse", "Fire", "Audio", "CpuLoad", "Ambilight", "TriggerReactive", "SteamGsi", "Off"
         };
 
         private static string[] GetModeDisplayNames()
@@ -109,7 +110,8 @@ namespace GamePowerRgbStudio
             {
                 L10n.T("m_solid"), L10n.T("m_breath"), L10n.T("m_rainbow"),
                 L10n.T("m_dual"), L10n.T("m_fire"), L10n.T("m_audio"),
-                L10n.T("m_cpu"), L10n.T("m_ambi"), L10n.T("m_off")
+                L10n.T("m_cpu"), L10n.T("m_ambi"), L10n.T("m_trigger"),
+                L10n.T("m_gsi"), L10n.T("m_off")
             };
         }
 
@@ -243,6 +245,7 @@ namespace GamePowerRgbStudio
                 try { _ambilight.Dispose(); } catch { }
                 try { _audioMeter.Dispose(); } catch { }
                 try { _cpuMonitor.Dispose(); } catch { }
+                try { _gsiServer.Dispose(); } catch { }
                 Task.Run(() => { try { _ble.Dispose(); } catch { } }).Wait(350);
                 Program.ReleaseSingleInstanceMutex();
                 Environment.Exit(0);
@@ -616,10 +619,20 @@ namespace GamePowerRgbStudio
                 if (p != null) { _config.Profiles.Remove(p); _config.Save(); RefreshProfileList(); SyncTimerLifecycle(); }
             };
 
+            var btnScanSteam = new PillButton { Text = L10n.T("btn_scan_steam"), Location = new Point(314, 144), Size = new Size(164, 32), Filled = false, Font = FontKit.Sans(8.2f, FontStyle.Bold) };
+            btnScanSteam.Click += (s, e) => PickFromSteamLibrary();
+
+            var btnInstallGsi = new PillButton { Text = L10n.T("btn_install_gsi"), Location = new Point(486, 144), Size = new Size(152, 32), Filled = false, Font = FontKit.Sans(8.2f, FontStyle.Bold) };
+            btnInstallGsi.Click += (s, e) =>
+            {
+                string msg = SteamLibraryScanner.InstallGsiConfigs();
+                MessageBox.Show(msg, "Force RGB Studio — Steam GSI", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
+
             editCard.Controls.AddRange(new Control[]
             {
                 l1, _txtProfName, l2, _txtProfProc, btnPickProc,
-                l3, _txtProfHex, _pnlProfColor, l4, _cmbProfMode, l5, _numProfBright, btnSave, btnDel
+                l3, _txtProfHex, _pnlProfColor, l4, _cmbProfMode, l5, _numProfBright, btnSave, btnDel, btnScanSteam, btnInstallGsi
             });
 
             root.Controls.AddRange(new Control[] { _chkAutoProfiles, listCard, editCard });
@@ -939,6 +952,11 @@ namespace GamePowerRgbStudio
             if (mode != "Audio") _audioMeter.Dispose();
             if (mode != "CpuLoad") _cpuMonitor.Dispose();
             if (mode != "Ambilight") _ambilight.ReleaseBuffer();
+            if (mode == "SteamGsi") _gsiServer.EnsureStarted();
+            else _gsiServer.Stop();
+
+            // Faster poll interval for snappy Trigger/GSI reactions (still gentle on BLE via dedupe!)
+            _effectTimer.Interval = (mode == "TriggerReactive" || mode == "SteamGsi") ? 320 : 650;
 
             bool needsGameTimer = _config.AutoGameProfiles && _config.Profiles.Count > 0;
             if (needsGameTimer && !_gameTimer.Enabled) _gameTimer.Start();
@@ -1060,6 +1078,15 @@ namespace GamePowerRgbStudio
                     {
                         sendColor = await Task.Run(() => _ambilight.Sample(_config.AmbilightRegion, _config.AmbilightSmoothing));
                         telemetry = _config.AmbilightRegion.ToUpperInvariant();
+                    }
+                    else if (mode == "TriggerReactive")
+                    {
+                        XInputReader.ComputeReactiveColor(baseColor, _secondaryColor, bright, out sendColor, out sendBright, out telemetry);
+                    }
+                    else if (mode == "SteamGsi")
+                    {
+                        _gsiServer.EnsureStarted();
+                        _gsiServer.TryGetLiveState(baseColor, bright, out sendColor, out sendBright, out telemetry);
                     }
 
                     // Skip UI redraw when hidden in tray (saves GPU/CPU!)
@@ -1278,6 +1305,32 @@ namespace GamePowerRgbStudio
                     var sel = (ProcItem)lb.SelectedItem;
                     _txtProfProc.Text = sel.Name;
                     _txtProfName.Text = sel.Title;
+                }
+            }
+        }
+
+        private void PickFromSteamLibrary()
+        {
+            var games = SteamLibraryScanner.ScanInstalledGames();
+            if (games.Count == 0)
+            {
+                MessageBox.Show("No installed Steam games found.", "Steam Library", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (var dlg = new Form { Text = L10n.T("btn_scan_steam"), Size = new Size(460, 380), StartPosition = FormStartPosition.CenterParent, BackColor = _theme.CanvasBg, ForeColor = _theme.InkPrimary, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false })
+            {
+                var lb = new ListBox { Dock = DockStyle.Fill, BackColor = _theme.CardBg, ForeColor = _theme.InkBody, Font = FontKit.Sans(9.2f), BorderStyle = BorderStyle.None };
+                foreach (var g in games) lb.Items.Add(g);
+                var btnOk = new PillButton { Text = "OK", Dock = DockStyle.Bottom, Height = 36, Filled = true };
+                btnOk.ApplyTheme(_theme);
+                btnOk.Click += (s, e) => { dlg.DialogResult = DialogResult.OK; dlg.Close(); };
+                lb.DoubleClick += (s, e) => { dlg.DialogResult = DialogResult.OK; dlg.Close(); };
+                dlg.Controls.Add(lb); dlg.Controls.Add(btnOk);
+                if (dlg.ShowDialog(this) == DialogResult.OK && lb.SelectedItem is InstalledSteamGame)
+                {
+                    var sel = (InstalledSteamGame)lb.SelectedItem;
+                    _txtProfName.Text = sel.Name;
+                    _txtProfProc.Text = sel.ProcessName;
                 }
             }
         }

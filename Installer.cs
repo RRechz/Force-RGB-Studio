@@ -15,7 +15,7 @@ namespace ForceRgbInstaller
     {
         private const string AppName = "Force RGB Studio";
         private const string Publisher = "Mustafa Burak Özcan (RRechz)";
-        private const string Version = "1.0.0";
+        private const string Version = "1.1.0";
         private const string ExeName = "ForceRgbStudio.exe";
         private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ForceRgbStudio";
 
@@ -176,7 +176,7 @@ namespace ForceRgbInstaller
                 ForeColor = Color.FromArgb(20, 20, 19);
                 Font = new Font("Segoe UI", 9.5f);
 
-                var tag = new Label { Text = "FORCE RGB STUDIO  ·  V1.0.0", Font = new Font("Consolas", 8f), ForeColor = Color.FromArgb(120, 118, 112), AutoSize = true, Location = new Point(26, 22) };
+                var tag = new Label { Text = "FORCE RGB STUDIO  ·  V1.1.0", Font = new Font("Consolas", 8f), ForeColor = Color.FromArgb(120, 118, 112), AutoSize = true, Location = new Point(26, 22) };
                 var title = new Label { Text = "Install Force RGB Studio", Font = new Font("Segoe UI", 16f, FontStyle.Bold), ForeColor = Color.FromArgb(20, 20, 19), AutoSize = true, Location = new Point(24, 42) };
                 var sub = new Label { Text = "Installs to: " + InstallDir, Font = new Font("Segoe UI", 8.5f), ForeColor = Color.FromArgb(110, 108, 102), AutoSize = true, Location = new Point(26, 78) };
 

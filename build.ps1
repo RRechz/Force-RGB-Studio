@@ -26,6 +26,7 @@ $setupOut = Join-Path $dist "ForceRgbStudio-Setup.exe"
   (Join-Path $dir "Localization.cs") `
   (Join-Path $dir "KeyLinkerBle.cs") `
   (Join-Path $dir "Engines.cs") `
+  (Join-Path $dir "GameReactions.cs") `
   (Join-Path $dir "AppConfig.cs") `
   (Join-Path $dir "CustomControls.cs") `
   (Join-Path $dir "MainForm.cs") `
