@@ -1,0 +1,6 @@
+GamePowerRgbStudio.exe
+dist/
+*.pdb
+*.user
+.vs/
+threads-launch/
