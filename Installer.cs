@@ -15,7 +15,7 @@ namespace ForceRgbInstaller
     {
         private const string AppName = "Force RGB Studio";
         private const string Publisher = "Babel Software · Mustafa Burak Özcan (RRechz)";
-        private const string Version = "1.1.1";
+        private const string Version = "1.2.0";
         private const string ExeName = "ForceRgbStudio.exe";
         private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ForceRgbStudio";
 

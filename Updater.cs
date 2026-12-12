@@ -24,9 +24,124 @@ namespace GamePowerRgbStudio
         public string ErrorMessage;
     }
 
+    public class FirmwareCheckResult
+    {
+        public bool Success;
+        public bool UpdateAvailable;
+        public bool CatalogMatch;
+        public bool UsedOfflineFallback;
+        public string InstalledVersion;
+        public string LatestVersion;
+        public string VidHex;
+        public string PidHex;
+        public string OemModel;
+        public string OfficialUpdater;
+        public string Notes;
+        public string ErrorMessage;
+    }
+
+    public static class FirmwareUpdater
+    {
+        private const string CatalogUrl = "https://raw.githubusercontent.com/RRechz/Force-RGB-Studio/main/firmware-catalog.json";
+
+        public static Task<FirmwareCheckResult> CheckAsync(DeviceFirmwareInfo hw)
+        {
+            return Task.Run(() =>
+            {
+                var res = new FirmwareCheckResult
+                {
+                    InstalledVersion = hw != null ? hw.VersionCode : "",
+                    VidHex = hw != null ? hw.VidHex : "",
+                    PidHex = hw != null ? hw.PidHex : "",
+                    OemModel = hw != null ? hw.DeviceName : "",
+                    OfficialUpdater = "KeyLinker Mobile App (Android / iOS)"
+                };
+
+                if (hw == null || string.IsNullOrEmpty(hw.VersionCode))
+                {
+                    res.Success = false;
+                    res.ErrorMessage = "Controller firmware could not be read.";
+                    return res;
+                }
+
+                string json = null;
+                try
+                {
+                    ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                    var req = (HttpWebRequest)WebRequest.Create(CatalogUrl);
+                    req.UserAgent = "ForceRgbStudio-FwCheck/" + AppUpdater.CurrentVersion;
+                    req.Timeout = 7000;
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                        json = sr.ReadToEnd();
+                }
+                catch
+                {
+                    res.UsedOfflineFallback = true;
+                }
+
+                // Built-in offline fallback catalog
+                if (string.IsNullOrWhiteSpace(json))
+                {
+                    json = "{\"controllers\":[{\"vid\":\"101C\",\"pid\":\"2008\",\"oemModel\":\"AL-NS2286H\",\"latestFirmware\":\"03.68.56\",\"officialUpdater\":\"KeyLinker Mobile App (Android / iOS)\",\"notes\":\"Factory verified BLE + XInput + Hall-Effect firmware.\"}]}";
+                }
+
+                try
+                {
+                    var ser = new JavaScriptSerializer();
+                    var root = ser.DeserializeObject(json) as Dictionary<string, object>;
+                    if (root != null && root.ContainsKey("controllers") && root["controllers"] is object[])
+                    {
+                        foreach (var item in (object[])root["controllers"])
+                        {
+                            var c = item as Dictionary<string, object>;
+                            if (c == null) continue;
+                            string vid = c.ContainsKey("vid") && c["vid"] != null ? c["vid"].ToString() : "";
+                            string pid = c.ContainsKey("pid") && c["pid"] != null ? c["pid"].ToString() : "";
+                            if (vid.Equals(hw.VidHex, StringComparison.OrdinalIgnoreCase) &&
+                                pid.Equals(hw.PidHex, StringComparison.OrdinalIgnoreCase))
+                            {
+                                res.CatalogMatch = true;
+                                res.LatestVersion = c.ContainsKey("latestFirmware") && c["latestFirmware"] != null ? c["latestFirmware"].ToString() : hw.VersionCode;
+                                if (c.ContainsKey("oemModel") && c["oemModel"] != null) res.OemModel = c["oemModel"].ToString();
+                                if (c.ContainsKey("officialUpdater") && c["officialUpdater"] != null) res.OfficialUpdater = c["officialUpdater"].ToString();
+                                if (c.ContainsKey("notes") && c["notes"] != null) res.Notes = c["notes"].ToString();
+                                res.UpdateAvailable = CompareFwStrings(res.LatestVersion, hw.VersionCode) > 0;
+                                break;
+                            }
+                        }
+                    }
+                    res.Success = true;
+                }
+                catch (Exception ex)
+                {
+                    res.Success = false;
+                    res.ErrorMessage = ex.Message;
+                }
+                return res;
+            });
+        }
+
+        private static int CompareFwStrings(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return 0;
+            string[] pa = a.Split('.');
+            string[] pb = b.Split('.');
+            int n = Math.Max(pa.Length, pb.Length);
+            for (int i = 0; i < n; i++)
+            {
+                int va = 0, vb = 0;
+                if (i < pa.Length) int.TryParse(pa[i], System.Globalization.NumberStyles.HexNumber, null, out va);
+                if (i < pb.Length) int.TryParse(pb[i], System.Globalization.NumberStyles.HexNumber, null, out vb);
+                if (va != vb) return va.CompareTo(vb);
+            }
+            return 0;
+        }
+    }
+
     public static class AppUpdater
     {
-        public const string CurrentVersion = "1.1.1";
+        public const string CurrentVersion = "1.2.0";
         private const string LatestReleaseApi = "https://api.github.com/repos/RRechz/Force-RGB-Studio/releases/latest";
         private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ForceRgbStudio";
 

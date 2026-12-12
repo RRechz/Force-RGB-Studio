@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-12",
+  "note": "Official OEM firmware version catalog for KeyLinker-compatible controllers. Force RGB Studio never performs unofficial OTA flashing.",
+  "controllers": [
+    {
+      "vid": "101C",
+      "pid": "2008",
+      "oemModel": "AL-NS2286H",
+      "latestFirmware": "03.68.56",
+      "officialUpdater": "KeyLinker Mobile App (Android / iOS)",
+      "notes": "Factory verified BLE + XInput + Hall-Effect firmware."
+    }
+  ]
+}

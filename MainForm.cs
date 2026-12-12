@@ -56,6 +56,8 @@ namespace GamePowerRgbStudio
         private PillButton _btnCheckUpd;
         private bool _sessionLocked = false;
         private bool _lowBatWarned = false;
+        private bool _wasChargingBelowFull = false;
+        private bool _fullBatNotified = false;
         private System.Windows.Forms.Timer _batteryTimer;
 
         // View 0: RGB Studio
@@ -80,8 +82,18 @@ namespace GamePowerRgbStudio
         private ComboBox _cmbAmbiRegion;
         private ModernSlider _sldAmbiSmooth;
         private Label _lblAmbiSmooth;
-        private CheckBox _chkHotkeys, _chkStartup, _chkMinTray, _chkOpenRgb, _chkNightMode;
+        private CheckBox _chkHotkeys, _chkStartup, _chkMinTray, _chkOpenRgb, _chkNightMode, _chkBatRgb;
         private TextBox _txtMac;
+        private ModernSlider _sldMotorL, _sldMotorR;
+        private Label _lblMotorL, _lblMotorR, _lblFwInfo;
+        private CheckBox _chkHapTrig, _chkHapGsi, _chkHapBass;
+        private PillButton _btnCheckFw;
+
+        // Smart Haptics Timer
+        private System.Windows.Forms.Timer _hapticTimer;
+        private bool _hapticTrigActive = false;
+        private float _prevHapticPeak = 0f;
+        private DateTime _lastBassHapticUtc = DateTime.MinValue;
 
         // Tray & Icon handle tracking (zero GDI leak)
         private NotifyIcon _tray;
@@ -274,6 +286,8 @@ namespace GamePowerRgbStudio
                 _gameTimer.Stop();
                 _debounceTimer.Stop();
                 if (_batteryTimer != null) _batteryTimer.Stop();
+                if (_hapticTimer != null) _hapticTimer.Stop();
+                XInputReader.StopVibration();
                 _tray.Visible = false;
                 _tray.Dispose();
                 try { _ambilight.Dispose(); } catch { }
@@ -761,7 +775,7 @@ namespace GamePowerRgbStudio
             cardHk.Controls.AddRange(new Control[] { lblH, _chkHotkeys });
 
             // Spacious, breathing SYSTEM card (zero overlap, 2 clean button rows!)
-            var cardSys = new RoundedPanel { Location = new Point(2, 422), Size = new Size(cw, 268), FillColor = CardBg, BorderColor = Hairline, CornerRadius = 12 };
+            var cardSys = new RoundedPanel { Location = new Point(2, 422), Size = new Size(cw, 294), FillColor = CardBg, BorderColor = Hairline, CornerRadius = 12 };
             var lblSy = new Label { Text = L10n.T("card_sys"), Font = FontKit.Mono(7.5f), ForeColor = InkMuted, AutoSize = true, Location = new Point(18, 14), Tag = "muted" };
 
             string buildTag = "v" + AppUpdater.CurrentVersion + " · " + (AppUpdater.IsInstalledBuild() ? "Setup" : "Portable");
@@ -791,29 +805,89 @@ namespace GamePowerRgbStudio
                 TriggerImmediateApply();
             };
 
-            var hrSys = new Panel { Location = new Point(18, 152), Size = new Size(600, 1), BackColor = Hairline, Tag = "hairline" };
+            _chkBatRgb = new CheckBox { Text = L10n.T("chk_bat_rgb"), Location = new Point(18, 146), AutoSize = true, Checked = _config.BatteryRgbAlerts, ForeColor = InkBody };
+            _chkBatRgb.CheckedChanged += (s, e) => { _config.BatteryRgbAlerts = _chkBatRgb.Checked; _config.Save(); };
 
-            var lMac = new Label { Text = L10n.T("lbl_mac"), Font = FontKit.Mono(7f), ForeColor = InkMuted, AutoSize = true, Location = new Point(18, 164), Tag = "muted" };
-            _txtMac = new TextBox { Location = new Point(18, 182), Size = new Size(196, 28), Text = _config.ControllerMac, BackColor = SubtleBg, ForeColor = InkDark, BorderStyle = BorderStyle.FixedSingle, Font = FontKit.Mono(9f) };
+            var hrSys = new Panel { Location = new Point(18, 178), Size = new Size(600, 1), BackColor = Hairline, Tag = "hairline" };
 
-            var btnScan = new PillButton { Text = L10n.T("btn_scan"), Location = new Point(226, 179), Size = new Size(188, 32), Filled = true, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
+            var lMac = new Label { Text = L10n.T("lbl_mac"), Font = FontKit.Mono(7f), ForeColor = InkMuted, AutoSize = true, Location = new Point(18, 190), Tag = "muted" };
+            _txtMac = new TextBox { Location = new Point(18, 208), Size = new Size(196, 28), Text = _config.ControllerMac, BackColor = SubtleBg, ForeColor = InkDark, BorderStyle = BorderStyle.FixedSingle, Font = FontKit.Mono(9f) };
+
+            var btnScan = new PillButton { Text = L10n.T("btn_scan"), Location = new Point(226, 205), Size = new Size(188, 32), Filled = true, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
             btnScan.Click += async (s, e) => await ConnectControllerAsync(true);
 
-            var btnP2 = new PillButton { Text = L10n.T("btn_p2_scan"), Location = new Point(426, 179), Size = new Size(192, 32), Filled = false, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
+            var btnP2 = new PillButton { Text = L10n.T("btn_p2_scan"), Location = new Point(426, 205), Size = new Size(192, 32), Filled = false, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
             btnP2.Click += async (s, e) => await ConnectPlayer2Async(btnP2);
 
-            var btnOpenCfg = new PillButton { Text = L10n.T("btn_cfg_dir"), Location = new Point(18, 222), Size = new Size(190, 32), Filled = false, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
+            var btnOpenCfg = new PillButton { Text = L10n.T("btn_cfg_dir"), Location = new Point(18, 248), Size = new Size(190, 32), Filled = false, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
             btnOpenCfg.Click += (s, e) => { DeviceCatalog.Load(); try { Process.Start("explorer.exe", Path.GetDirectoryName(AppConfig.ConfigPath)); } catch { } };
 
-            var btnDiag = new PillButton { Text = L10n.T("btn_diag"), Location = new Point(220, 222), Size = new Size(194, 32), Filled = false, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
+            var btnDiag = new PillButton { Text = L10n.T("btn_diag"), Location = new Point(220, 248), Size = new Size(194, 32), Filled = false, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
             btnDiag.Click += (s, e) => CopyDiagnosticsToClipboard();
 
-            _btnCheckUpd = new PillButton { Text = L10n.T("btn_check_upd"), Location = new Point(426, 222), Size = new Size(192, 32), Filled = false, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
+            _btnCheckUpd = new PillButton { Text = L10n.T("btn_check_upd"), Location = new Point(426, 248), Size = new Size(192, 32), Filled = false, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
             _btnCheckUpd.Click += async (s, e) => await CheckAndApplyUpdateAsync(_btnCheckUpd);
 
-            cardSys.Controls.AddRange(new Control[] { lblSy, lblVer, _chkStartup, _chkMinTray, _chkOpenRgb, _chkNightMode, hrSys, lMac, _txtMac, btnScan, btnP2, btnOpenCfg, btnDiag, _btnCheckUpd });
+            cardSys.Controls.AddRange(new Control[] { lblSy, lblVer, _chkStartup, _chkMinTray, _chkOpenRgb, _chkNightMode, _chkBatRgb, hrSys, lMac, _txtMac, btnScan, btnP2, btnOpenCfg, btnDiag, _btnCheckUpd });
 
-            root.Controls.AddRange(new Control[] { cardTheme, cardAmbi, cardHk, cardSys });
+            // VIBRATION, PLAYSTYLE PRESETS & SMART HAPTICS CARD
+            var cardVib = new RoundedPanel { Location = new Point(2, 728), Size = new Size(cw, 324), FillColor = CardBg, BorderColor = Hairline, CornerRadius = 12 };
+            var lblV = new Label { Text = L10n.T("card_vib"), Font = FontKit.Mono(7.5f), ForeColor = InkMuted, AutoSize = true, Location = new Point(18, 14), Tag = "muted" };
+
+            var lblPr = new Label { Text = L10n.T("lbl_presets"), Font = FontKit.Mono(6.9f), ForeColor = InkMuted, AutoSize = true, Location = new Point(18, 36), Tag = "muted" };
+            var btnPreFps = new PillButton { Text = L10n.T("preset_fps"), Location = new Point(18, 54), Size = new Size(192, 30), Filled = false, Font = FontKit.Sans(8.3f, FontStyle.Bold) };
+            btnPreFps.Click += async (s, e) => await ApplyPlaystylePresetAsync("fps");
+            var btnPreCin = new PillButton { Text = L10n.T("preset_cinema"), Location = new Point(222, 54), Size = new Size(192, 30), Filled = false, Font = FontKit.Sans(8.3f, FontStyle.Bold) };
+            btnPreCin.Click += async (s, e) => await ApplyPlaystylePresetAsync("cinema");
+            var btnPreNight = new PillButton { Text = L10n.T("preset_night"), Location = new Point(426, 54), Size = new Size(192, 30), Filled = false, Font = FontKit.Sans(8.3f, FontStyle.Bold) };
+            btnPreNight.Click += async (s, e) => await ApplyPlaystylePresetAsync("night");
+
+            var hrPre = new Panel { Location = new Point(18, 96), Size = new Size(600, 1), BackColor = Hairline, Tag = "hairline" };
+
+            var lML = new Label { Text = L10n.T("lbl_motor_l"), Font = FontKit.Sans(8.3f, FontStyle.Bold), ForeColor = InkBody, AutoSize = true, Location = new Point(18, 108) };
+            _lblMotorL = new Label { Text = _config.MotorLeftPct + "%", Font = FontKit.Mono(8f, FontStyle.Bold), ForeColor = InkDark, Location = new Point(260, 108), Size = new Size(44, 16), TextAlign = ContentAlignment.TopRight, Tag = "primary" };
+            _sldMotorL = new ModernSlider { Location = new Point(14, 128), Size = new Size(292, 22), Minimum = 0, Maximum = 100, Value = Math.Max(0, Math.Min(100, _config.MotorLeftPct)) };
+            _sldMotorL.ValueChanged += (s, e) => { _config.MotorLeftPct = _sldMotorL.Value; _lblMotorL.Text = _sldMotorL.Value + "%"; _config.Save(); };
+
+            var lMR = new Label { Text = L10n.T("lbl_motor_r"), Font = FontKit.Sans(8.3f, FontStyle.Bold), ForeColor = InkBody, AutoSize = true, Location = new Point(328, 108) };
+            _lblMotorR = new Label { Text = _config.MotorRightPct + "%", Font = FontKit.Mono(8f, FontStyle.Bold), ForeColor = InkDark, Location = new Point(570, 108), Size = new Size(44, 16), TextAlign = ContentAlignment.TopRight, Tag = "primary" };
+            _sldMotorR = new ModernSlider { Location = new Point(324, 128), Size = new Size(292, 22), Minimum = 0, Maximum = 100, Value = Math.Max(0, Math.Min(100, _config.MotorRightPct)) };
+            _sldMotorR.ValueChanged += (s, e) => { _config.MotorRightPct = _sldMotorR.Value; _lblMotorR.Text = _sldMotorR.Value + "%"; _config.Save(); };
+
+            var btnTestL = new PillButton { Text = L10n.T("btn_test_l"), Location = new Point(18, 160), Size = new Size(134, 30), Filled = false, Font = FontKit.Sans(8.3f, FontStyle.Bold) };
+            btnTestL.Click += (s, e) => RunMotorTest(_config.MotorLeftPct > 0 ? _config.MotorLeftPct : 65, 0);
+
+            var btnTestR = new PillButton { Text = L10n.T("btn_test_r"), Location = new Point(162, 160), Size = new Size(134, 30), Filled = false, Font = FontKit.Sans(8.3f, FontStyle.Bold) };
+            btnTestR.Click += (s, e) => RunMotorTest(0, _config.MotorRightPct > 0 ? _config.MotorRightPct : 65);
+
+            var btnTestBoth = new PillButton { Text = L10n.T("btn_test_both"), Location = new Point(306, 160), Size = new Size(144, 30), Filled = false, Font = FontKit.Sans(8.3f, FontStyle.Bold) };
+            btnTestBoth.Click += (s, e) => RunMotorTest(_config.MotorLeftPct > 0 ? _config.MotorLeftPct : 65, _config.MotorRightPct > 0 ? _config.MotorRightPct : 65);
+
+            var btnSaveMotor = new PillButton { Text = L10n.T("btn_save_motor"), Location = new Point(460, 160), Size = new Size(158, 30), Filled = true, Font = FontKit.Sans(8.3f, FontStyle.Bold) };
+            btnSaveMotor.Click += async (s, e) => await SaveHardwareMotorsAsync(btnSaveMotor);
+
+            var hrVib = new Panel { Location = new Point(18, 202), Size = new Size(600, 1), BackColor = Hairline, Tag = "hairline" };
+
+            _chkHapTrig = new CheckBox { Text = L10n.T("chk_hap_trig"), Location = new Point(18, 216), AutoSize = true, Checked = _config.SmartHapticTrigger, ForeColor = InkBody };
+            _chkHapTrig.CheckedChanged += (s, e) => { _config.SmartHapticTrigger = _chkHapTrig.Checked; _config.Save(); SyncTimerLifecycle(); };
+
+            _chkHapGsi = new CheckBox { Text = L10n.T("chk_hap_gsi"), Location = new Point(18, 246), AutoSize = true, Checked = _config.SmartHapticGsi, ForeColor = InkBody };
+            _chkHapGsi.CheckedChanged += (s, e) => { _config.SmartHapticGsi = _chkHapGsi.Checked; _config.Save(); SyncTimerLifecycle(); };
+
+            _chkHapBass = new CheckBox { Text = L10n.T("chk_hap_bass"), Location = new Point(18, 276), AutoSize = true, Checked = _config.SmartHapticBass, ForeColor = InkBody };
+            _chkHapBass.CheckedChanged += (s, e) => { _config.SmartHapticBass = _chkHapBass.Checked; _config.Save(); SyncTimerLifecycle(); };
+
+            cardVib.Controls.AddRange(new Control[] { lblV, lblPr, btnPreFps, btnPreCin, btnPreNight, hrPre, lML, _lblMotorL, _sldMotorL, lMR, _lblMotorR, _sldMotorR, btnTestL, btnTestR, btnTestBoth, btnSaveMotor, hrVib, _chkHapTrig, _chkHapGsi, _chkHapBass });
+
+            // CONTROLLER FIRMWARE CHECK CARD
+            var cardFw = new RoundedPanel { Location = new Point(2, 1064), Size = new Size(cw, 86), FillColor = CardBg, BorderColor = Hairline, CornerRadius = 12 };
+            var lblFwTitle = new Label { Text = L10n.T("card_fw"), Font = FontKit.Mono(7.5f), ForeColor = InkMuted, AutoSize = true, Location = new Point(18, 14), Tag = "muted" };
+            _lblFwInfo = new Label { Text = L10n.T("fw_unknown"), Font = FontKit.Mono(8.5f, FontStyle.Bold), ForeColor = InkBody, Location = new Point(18, 42), Size = new Size(416, 22), Tag = "primary" };
+            _btnCheckFw = new PillButton { Text = L10n.T("btn_fw_check"), Location = new Point(444, 34), Size = new Size(174, 32), Filled = false, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
+            _btnCheckFw.Click += async (s, e) => await CheckControllerFirmwareAsync(_btnCheckFw);
+            cardFw.Controls.AddRange(new Control[] { lblFwTitle, _lblFwInfo, _btnCheckFw });
+
+            root.Controls.AddRange(new Control[] { cardTheme, cardAmbi, cardHk, cardSys, cardVib, cardFw });
         }
 
         private void AddKeyValueRow(Panel parent, int y, string key, string val)
@@ -1015,6 +1089,10 @@ namespace GamePowerRgbStudio
             _batteryTimer = new System.Windows.Forms.Timer { Interval = 60000 };
             _batteryTimer.Tick += async (s, e) => await PollBatteryAsync();
             _batteryTimer.Start();
+
+            // Snappy 85ms XInput Smart Haptics timer (completely stopped when all haptics are off!)
+            _hapticTimer = new System.Windows.Forms.Timer { Interval = 85 };
+            _hapticTimer.Tick += (s, e) => OnHapticTick();
         }
 
         private void SyncTimerLifecycle()
@@ -1026,11 +1104,19 @@ namespace GamePowerRgbStudio
             if (needsEffectTimer && !_effectTimer.Enabled) _effectTimer.Start();
             else if (!needsEffectTimer && _effectTimer.Enabled) _effectTimer.Stop();
 
+            bool needsHaptic = _config.SmartHapticTrigger || _config.SmartHapticGsi || _config.SmartHapticBass;
+            if (needsHaptic && !_hapticTimer.Enabled) _hapticTimer.Start();
+            else if (!needsHaptic && _hapticTimer.Enabled)
+            {
+                _hapticTimer.Stop();
+                if (_hapticTrigActive) { _hapticTrigActive = false; XInputReader.StopVibration(); }
+            }
+
             // Free optional native resources immediately when not in use!
-            if (mode != "Audio") _audioMeter.Dispose();
+            if (mode != "Audio" && !_config.SmartHapticBass) _audioMeter.Dispose();
             if (mode != "CpuLoad") _cpuMonitor.Dispose();
             if (mode != "Ambilight") _ambilight.ReleaseBuffer();
-            if (mode == "SteamGsi") _gsiServer.EnsureStarted();
+            if (mode == "SteamGsi" || _config.SmartHapticGsi) _gsiServer.EnsureStarted();
             else _gsiServer.Stop();
 
             // Faster poll interval for snappy Trigger/GSI reactions (still gentle on BLE via dedupe!)
@@ -1059,8 +1145,9 @@ namespace GamePowerRgbStudio
                     UpdateBleLabel(L10n.T("st_connected") + " · " + _ble.DeviceName + "\n" + foundMac, Color.FromArgb(22, 130, 75));
                     _lastSentColor = Color.Empty;
                     TriggerImmediateApply();
-                    // Read live battery gently 2 seconds after initial RGB apply
+                    // Read live battery gently 2s after initial RGB apply, then firmware ID at 3.8s
                     var _b = Task.Delay(2000).ContinueWith(_ => PollBatteryAsync());
+                    var _fw = Task.Delay(3800).ContinueWith(_ => PollFirmwareInfoAsync());
                 }
                 else UpdateBleLabel(L10n.T("st_disconnected"), Color.Firebrick);
             }
@@ -1416,6 +1503,255 @@ namespace GamePowerRgbStudio
             }
         }
 
+        private void RunMotorTest(int leftPct, int rightPct)
+        {
+            XInputReader.XINPUT_GAMEPAD pad;
+            if (!XInputReader.TryReadAny(out pad))
+            {
+                MessageBox.Show(L10n.T("motor_noxinput"), "Force RGB Studio", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            XInputReader.TriggerPulse(leftPct, rightPct, 420);
+        }
+
+        private async Task SaveHardwareMotorsAsync(PillButton btn)
+        {
+            string orig = btn.Text;
+            btn.Enabled = false;
+            btn.Text = "...";
+            btn.Invalidate();
+            try
+            {
+                if (!_ble.IsConnected)
+                {
+                    MessageBox.Show(L10n.T("motor_err"), "Force RGB Studio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                bool ok = await _ble.WriteMotorPercentsAsync(_config.MotorLeftPct, _config.MotorRightPct);
+                MessageBox.Show(L10n.T(ok ? "motor_saved" : "motor_err"), "Force RGB Studio", MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                if (!IsDisposed) { btn.Text = orig; btn.Enabled = true; btn.Invalidate(); }
+            }
+        }
+
+        private void OnHapticTick()
+        {
+            if (_sessionLocked) return;
+            double capL = Math.Max(0, Math.Min(100, _config.MotorLeftPct)) / 100.0;
+            double capR = Math.Max(0, Math.Min(100, _config.MotorRightPct)) / 100.0;
+
+            // 1. In-Game GSI Haptic (highest priority)
+            if (_config.SmartHapticGsi)
+            {
+                int gl, gr, gms;
+                if (_gsiServer.TryConsumeHapticEvent(out gl, out gr, out gms))
+                {
+                    XInputReader.TriggerPulse((int)Math.Round(gl * capL), (int)Math.Round(gr * capR), gms);
+                    return;
+                }
+            }
+
+            // 2. Bass-to-Haptic
+            if (_config.SmartHapticBass && (DateTime.UtcNow - _lastBassHapticUtc).TotalMilliseconds > 220)
+            {
+                float peak = _audioMeter.GetPeak();
+                float delta = peak - _prevHapticPeak;
+                _prevHapticPeak = peak * 0.65f + _prevHapticPeak * 0.35f;
+                if (delta > 0.16f && peak > 0.30f)
+                {
+                    _lastBassHapticUtc = DateTime.UtcNow;
+                    int strength = (int)Math.Round(Math.Min(1.0, peak * 1.15) * 75.0);
+                    XInputReader.TriggerPulse((int)Math.Round(strength * capL), (int)Math.Round(strength * 0.45 * capR), 95);
+                    return;
+                }
+            }
+
+            // 3. Trigger Haptic (progressive tactile rumble on RT/LT)
+            if (_config.SmartHapticTrigger)
+            {
+                XInputReader.XINPUT_GAMEPAD pad;
+                if (XInputReader.TryReadAny(out pad))
+                {
+                    double rt = pad.bRightTrigger / 255.0;
+                    double lt = pad.bLeftTrigger / 255.0;
+                    if (rt > 0.12 || lt > 0.12)
+                    {
+                        int lv = (int)Math.Round(Math.Max(rt * 60.0, lt * 35.0) * capL);
+                        int rv = (int)Math.Round(Math.Max(rt * 45.0, lt * 55.0) * capR);
+                        XInputReader.SetVibration(lv, rv);
+                        _hapticTrigActive = true;
+                    }
+                    else if (_hapticTrigActive)
+                    {
+                        _hapticTrigActive = false;
+                        XInputReader.StopVibration();
+                    }
+                }
+            }
+        }
+
+        private async Task PollFirmwareInfoAsync()
+        {
+            if (!_ble.IsConnected || _sessionLocked) return;
+            try
+            {
+                var info = await _ble.ReadDeviceFirmwareAsync();
+                if (info != null && !IsDisposed && _lblFwInfo != null)
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        _lblFwInfo.Text = info.Summary;
+                    }));
+                }
+            }
+            catch { }
+        }
+
+        private async Task CheckControllerFirmwareAsync(PillButton btn)
+        {
+            if (!_ble.IsConnected)
+            {
+                MessageBox.Show(L10n.T("fw_not_conn"), "Force RGB Studio", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            string orig = btn.Text;
+            btn.Enabled = false;
+            btn.Text = L10n.T("upd_checking");
+            btn.Invalidate();
+            try
+            {
+                var hw = _ble.LastFirmwareInfo ?? await _ble.ReadDeviceFirmwareAsync();
+                if (hw == null)
+                {
+                    MessageBox.Show(L10n.T("fw_not_conn"), "Force RGB Studio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                if (_lblFwInfo != null) _lblFwInfo.Text = hw.Summary;
+
+                var res = await FirmwareUpdater.CheckAsync(hw);
+                if (!res.Success)
+                {
+                    MessageBox.Show(L10n.T("upd_err") + res.ErrorMessage, "Force RGB Studio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                if (!res.CatalogMatch)
+                {
+                    MessageBox.Show(string.Format(L10n.T("fw_unlisted"), res.OemModel, res.InstalledVersion, res.VidHex, res.PidHex, res.OfficialUpdater),
+                        "Force RGB Studio — Firmware", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                else if (res.UpdateAvailable)
+                {
+                    MessageBox.Show(string.Format(L10n.T("fw_update_avail"), res.OemModel, res.InstalledVersion, res.LatestVersion, res.OfficialUpdater),
+                        "Force RGB Studio — Firmware", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                else
+                {
+                    MessageBox.Show(string.Format(L10n.T("fw_uptodate"), res.OemModel, res.InstalledVersion, res.VidHex, res.PidHex, res.LatestVersion, res.OfficialUpdater),
+                        "Force RGB Studio — Firmware", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            }
+            finally
+            {
+                if (!IsDisposed) { btn.Text = orig; btn.Enabled = true; btn.Invalidate(); }
+            }
+        }
+
+        private async Task ApplyPlaystylePresetAsync(string id)
+        {
+            string label = "";
+            if (id == "fps")
+            {
+                label = L10n.T("preset_fps");
+                _primaryColor = Color.FromArgb(0, 229, 255);
+                _secondaryColor = Color.FromArgb(255, 42, 75);
+                _currentMode = "TriggerReactive";
+                _currentBrightness = 100;
+                _config.MotorLeftPct = 0;
+                _config.MotorRightPct = 0;
+                _config.SmartHapticTrigger = false;
+                _config.SmartHapticGsi = true;
+                _config.SmartHapticBass = false;
+                _config.NightModeEnabled = false;
+            }
+            else if (id == "cinema")
+            {
+                label = L10n.T("preset_cinema");
+                _primaryColor = Color.FromArgb(0, 180, 255);
+                _secondaryColor = Color.FromArgb(145, 70, 255);
+                _currentMode = "Ambilight";
+                _currentBrightness = 100;
+                _config.MotorLeftPct = 100;
+                _config.MotorRightPct = 100;
+                _config.SmartHapticTrigger = true;
+                _config.SmartHapticGsi = false;
+                _config.SmartHapticBass = true;
+                _config.NightModeEnabled = false;
+            }
+            else if (id == "night")
+            {
+                label = L10n.T("preset_night");
+                _primaryColor = Color.FromArgb(255, 155, 60);
+                _secondaryColor = Color.FromArgb(255, 110, 30);
+                _currentMode = "Solid";
+                _currentBrightness = 30;
+                _config.MotorLeftPct = 20;
+                _config.MotorRightPct = 20;
+                _config.SmartHapticTrigger = false;
+                _config.SmartHapticGsi = false;
+                _config.SmartHapticBass = false;
+                _config.NightModeEnabled = true;
+            }
+            else return;
+
+            _config.DefaultHexColor = ColorUtils.ToHex(_primaryColor);
+            _config.SecondaryHexColor = ColorUtils.ToHex(_secondaryColor);
+            _config.DefaultMode = _currentMode;
+            _config.DefaultBrightness = _currentBrightness;
+            _config.Save();
+
+            _updatingUi = true;
+            if (_sldMotorL != null) { _sldMotorL.Value = _config.MotorLeftPct; _lblMotorL.Text = _config.MotorLeftPct + "%"; }
+            if (_sldMotorR != null) { _sldMotorR.Value = _config.MotorRightPct; _lblMotorR.Text = _config.MotorRightPct + "%"; }
+            if (_chkHapTrig != null) _chkHapTrig.Checked = _config.SmartHapticTrigger;
+            if (_chkHapGsi != null) _chkHapGsi.Checked = _config.SmartHapticGsi;
+            if (_chkHapBass != null) _chkHapBass.Checked = _config.SmartHapticBass;
+            if (_chkNightMode != null) _chkNightMode.Checked = _config.NightModeEnabled;
+            _updatingUi = false;
+
+            SyncUiFromState();
+            SyncTimerLifecycle();
+            _lastSentColor = Color.Empty;
+            TriggerImmediateApply();
+
+            if (_ble.IsConnected)
+            {
+                try { await _ble.WriteMotorPercentsAsync(_config.MotorLeftPct, _config.MotorRightPct); } catch { }
+            }
+            UpdateBleLabel(L10n.T("preset_applied") + label, Color.FromArgb(22, 130, 75));
+        }
+
+        private async Task FlashBatteryRgbAlertAsync(Color alertColor, int pulses)
+        {
+            if (!_ble.IsConnected || _sessionLocked) return;
+            try
+            {
+                for (int i = 0; i < pulses; i++)
+                {
+                    if (!_ble.IsConnected || _sessionLocked) break;
+                    await _ble.SetSolidRgbAsync(alertColor.R, alertColor.G, alertColor.B, 100, 90);
+                    await Task.Delay(380);
+                    await _ble.SetSolidRgbAsync(0, 0, 0, 0, 90);
+                    await Task.Delay(300);
+                }
+                _lastSentColor = Color.Empty;
+                TriggerImmediateApply();
+            }
+            catch { }
+        }
+
         private async Task PollBatteryAsync()
         {
             if (!_ble.IsConnected || _sessionLocked) return;
@@ -1428,6 +1764,38 @@ namespace GamePowerRgbStudio
                 string txt = string.Format(L10n.T("bat_lbl"), pct) + (chg ? "  " + L10n.T("bat_chg") : "");
                 Color col = chg ? Color.FromArgb(22, 130, 75) : (pct <= 25 ? Color.Firebrick : (_theme != null ? _theme.InkBody : InkBody));
 
+                bool lowJustTriggered = false;
+                bool triggerLowRgb = false;
+                bool triggerFullRgb = false;
+
+                if (chg && pct < 100)
+                {
+                    _wasChargingBelowFull = true;
+                    _fullBatNotified = false;
+                }
+                else if (chg && pct >= 100 && _wasChargingBelowFull && !_fullBatNotified)
+                {
+                    _fullBatNotified = true;
+                    _wasChargingBelowFull = false;
+                    triggerFullRgb = _config.BatteryRgbAlerts;
+                }
+                else if (!chg)
+                {
+                    _wasChargingBelowFull = false;
+                    _fullBatNotified = false;
+                }
+
+                if (!chg && pct <= 25 && !_lowBatWarned)
+                {
+                    _lowBatWarned = true;
+                    lowJustTriggered = true;
+                    triggerLowRgb = _config.BatteryRgbAlerts;
+                }
+                else if (chg || pct > 25)
+                {
+                    _lowBatWarned = false;
+                }
+
                 BeginInvoke(new Action(() =>
                 {
                     if (_lblBattery != null) { _lblBattery.Text = txt; _lblBattery.ForeColor = col; }
@@ -1435,17 +1803,17 @@ namespace GamePowerRgbStudio
                     {
                         string tip = "Force RGB Studio · " + txt;
                         _tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
-                        if (!chg && pct <= 25 && !_lowBatWarned)
-                        {
-                            _lowBatWarned = true;
+                        if (lowJustTriggered)
                             _tray.ShowBalloonTip(3500, "Force RGB Studio", L10n.T("bat_low"), ToolTipIcon.Warning);
-                        }
-                        else if (chg || pct > 25)
-                        {
-                            _lowBatWarned = false;
-                        }
+                        if (triggerFullRgb)
+                            _tray.ShowBalloonTip(3500, "Force RGB Studio", L10n.T("bat_full"), ToolTipIcon.Info);
                     }
                 }));
+
+                if (triggerLowRgb)
+                    await FlashBatteryRgbAlertAsync(Color.FromArgb(255, 20, 30), 3);
+                else if (triggerFullRgb)
+                    await FlashBatteryRgbAlertAsync(Color.FromArgb(0, 230, 118), 2);
             }
             catch { }
         }
@@ -1472,7 +1840,8 @@ namespace GamePowerRgbStudio
             _sessionLocked = true;
             try
             {
-                if (!IsDisposed) BeginInvoke(new Action(() => { _effectTimer.Stop(); }));
+                XInputReader.StopVibration();
+                if (!IsDisposed) BeginInvoke(new Action(() => { _effectTimer.Stop(); if (_hapticTimer != null) _hapticTimer.Stop(); }));
                 if (_ble.IsConnected)
                 {
                     var _ = _ble.SetSolidRgbAsync(0, 0, 0, 0, 80);
@@ -1539,6 +1908,7 @@ namespace GamePowerRgbStudio
                 string macFull = _ble.IsConnected ? KeyLinkerBle.FormatMac(_ble.ConnectedAddress) : (_config.ControllerMac ?? "none");
                 string macOui = macFull.Length >= 8 ? macFull.Substring(0, 8) + ":XX:XX:XX" : macFull;
                 string baseHex = _ble.Baseline24 != null ? BitConverter.ToString(_ble.Baseline24) : "(not read)";
+                string fwStr = _ble.LastFirmwareInfo != null ? _ble.LastFirmwareInfo.Summary + " [" + _ble.LastFirmwareInfo.RawHex + "]" : "(not read)";
                 string report =
                     "Force RGB Studio Diagnostics\n" +
                     "----------------------------\n" +
@@ -1546,6 +1916,7 @@ namespace GamePowerRgbStudio
                     "OS          : " + Environment.OSVersion + "\n" +
                     "Connected   : " + _ble.IsConnected + "\n" +
                     "BLE Name    : " + (_ble.DeviceName ?? "unknown") + "\n" +
+                    "Firmware    : " + fwStr + "\n" +
                     "MAC OUI     : " + macOui + "\n" +
                     "0xB7 Record : " + baseHex + "\n";
                 Clipboard.SetText(report);

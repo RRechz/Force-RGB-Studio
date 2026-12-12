@@ -12,6 +12,23 @@ using Windows.Storage.Streams;
 
 namespace GamePowerRgbStudio
 {
+    public class DeviceFirmwareInfo
+    {
+        public string DeviceName;
+        public string VidHex;
+        public string PidHex;
+        public string VersionCode;
+        public string RawHex;
+
+        public string Summary
+        {
+            get
+            {
+                return string.Format("FW {0}  (VID {1} · PID {2})", VersionCode ?? "—", VidHex ?? "—", PidHex ?? "—");
+            }
+        }
+    }
+
     public class KeyLinkerBle : IDisposable
     {
         public static readonly Guid SVC_UUID = new Guid("d7f010e0-660d-46e9-96c3-19c4148bdab5");
@@ -56,6 +73,7 @@ namespace GamePowerRgbStudio
         public string DeviceName { get; private set; }
         public bool IsConnected { get { return _device != null && _writeChar != null && _notifyChar != null; } }
         public byte[] Baseline24 { get { return _baseline24; } }
+        public DeviceFirmwareInfo LastFirmwareInfo { get; private set; }
 
         private static byte[] BuildCrcTable()
         {
@@ -516,6 +534,37 @@ namespace GamePowerRgbStudio
             {
                 _ioLock.Release();
             }
+        }
+
+        /// Reads read-only VID/PID/Firmware version via KeyLinker 0x91.
+        public async Task<DeviceFirmwareInfo> ReadDeviceFirmwareAsync()
+        {
+            await _ioLock.WaitAsync();
+            try
+            {
+                if (!IsConnected) return null;
+                byte[] raw = await ReadRecordInternalAsync(0x91, new byte[] { 0 });
+                if (raw == null || raw.Length < 7) return null;
+
+                string vid = raw[1].ToString("X2") + raw[2].ToString("X2");
+                string pid = raw[3].ToString("X2") + raw[4].ToString("X2");
+                string ver = raw.Length >= 8
+                    ? string.Format("{0:X2}.{1:X2}.{2:X2}", raw[5], raw[6], raw[7])
+                    : string.Format("{0:X2}.{1:X2}", raw[5], raw[6]);
+
+                var info = new DeviceFirmwareInfo
+                {
+                    DeviceName = DeviceName ?? "Controller",
+                    VidHex = vid,
+                    PidHex = pid,
+                    VersionCode = ver,
+                    RawHex = BitConverter.ToString(raw)
+                };
+                LastFirmwareInfo = info;
+                return info;
+            }
+            catch { return null; }
+            finally { _ioLock.Release(); }
         }
 
         /// Reads verified 4-tier battery (25/50/75/100%) and charging state via the read-only

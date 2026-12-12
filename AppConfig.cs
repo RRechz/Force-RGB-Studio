@@ -64,6 +64,12 @@ namespace GamePowerRgbStudio
         public bool GlobalHotkeysEnabled { get; set; }
         public string ThemeMode { get; set; } // Light, Dark, Dynamic
         public string Language { get; set; } // auto, tr, en, de, fr, es, pt, ru, ja, ko, zh
+        public int MotorLeftPct { get; set; }
+        public int MotorRightPct { get; set; }
+        public bool SmartHapticTrigger { get; set; }
+        public bool SmartHapticGsi { get; set; }
+        public bool SmartHapticBass { get; set; }
+        public bool BatteryRgbAlerts { get; set; }
         public string[] SlotHexColors { get; set; }
         public List<QuickProfile> QuickProfiles { get; set; }
         public List<GameProfile> Profiles { get; set; }
@@ -87,6 +93,12 @@ namespace GamePowerRgbStudio
             GlobalHotkeysEnabled = true;
             ThemeMode = "Light";
             Language = "auto";
+            MotorLeftPct = 100;
+            MotorRightPct = 100;
+            SmartHapticTrigger = false;
+            SmartHapticGsi = false;
+            SmartHapticBass = false;
+            BatteryRgbAlerts = true;
             SlotHexColors = new[] { "#FF0033", "#00FF66", "#0088FF", "#A000FF" };
             QuickProfiles = new List<QuickProfile>
             {

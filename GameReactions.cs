@@ -36,8 +36,76 @@ namespace GamePowerRgbStudio
             public XINPUT_GAMEPAD Gamepad;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct XINPUT_VIBRATION
+        {
+            public ushort wLeftMotorSpeed;
+            public ushort wRightMotorSpeed;
+        }
+
         [DllImport("xinput1_4.dll", EntryPoint = "XInputGetState")]
         private static extern uint XInputGetState14(uint dwUserIndex, out XINPUT_STATE pState);
+
+        [DllImport("xinput1_4.dll", EntryPoint = "XInputSetState")]
+        private static extern uint XInputSetState14(uint dwUserIndex, ref XINPUT_VIBRATION pVibration);
+
+        private static int _pulseSeq = 0;
+
+        public static bool SetVibration(int leftPct, int rightPct)
+        {
+            int lp = Math.Max(0, Math.Min(100, leftPct));
+            int rp = Math.Max(0, Math.Min(100, rightPct));
+            var vib = new XINPUT_VIBRATION
+            {
+                wLeftMotorSpeed = (ushort)Math.Round(lp * 65535.0 / 100.0),
+                wRightMotorSpeed = (ushort)Math.Round(rp * 65535.0 / 100.0)
+            };
+            bool anyOk = false;
+            try
+            {
+                for (uint i = 0; i < 4; i++)
+                {
+                    XINPUT_STATE st;
+                    if (XInputGetState14(i, out st) == 0)
+                    {
+                        if (XInputSetState14(i, ref vib) == 0) anyOk = true;
+                        break;
+                    }
+                }
+            }
+            catch { }
+            return anyOk;
+        }
+
+        public static void StopVibration()
+        {
+            Interlocked.Increment(ref _pulseSeq);
+            var zero = new XINPUT_VIBRATION { wLeftMotorSpeed = 0, wRightMotorSpeed = 0 };
+            try
+            {
+                for (uint i = 0; i < 4; i++)
+                    XInputSetState14(i, ref zero);
+            }
+            catch { }
+        }
+
+        public static void TriggerPulse(int leftPct, int rightPct, int durationMs)
+        {
+            int seq = Interlocked.Increment(ref _pulseSeq);
+            if (!SetVibration(leftPct, rightPct)) return;
+            Task.Delay(Math.Max(40, Math.Min(2500, durationMs))).ContinueWith(_ =>
+            {
+                if (Volatile.Read(ref _pulseSeq) == seq)
+                {
+                    var zero = new XINPUT_VIBRATION { wLeftMotorSpeed = 0, wRightMotorSpeed = 0 };
+                    try
+                    {
+                        for (uint i = 0; i < 4; i++) XInputSetState14(i, ref zero);
+                    }
+                    catch { }
+                }
+            });
+        }
 
         public static bool TryReadAny(out XINPUT_GAMEPAD pad)
         {
@@ -116,8 +184,30 @@ namespace GamePowerRgbStudio
         private int _gsiBright = 100;
         private string _gsiLabel = "GSI WAITING";
         private DateTime _lastPacketUtc = DateTime.MinValue;
+        private int _prevHp = -1;
+        private int _prevFlashed = 0;
+        private string _prevBomb = "";
+        private bool _pendingHaptic = false;
+        private int _hapticLeft = 0, _hapticRight = 0, _hapticMs = 0;
 
         public bool IsRunning { get { return _listener != null && _listener.IsListening; } }
+
+        public bool TryConsumeHapticEvent(out int leftPct, out int rightPct, out int durationMs)
+        {
+            lock (_stateLock)
+            {
+                if (!_pendingHaptic)
+                {
+                    leftPct = 0; rightPct = 0; durationMs = 0;
+                    return false;
+                }
+                _pendingHaptic = false;
+                leftPct = _hapticLeft;
+                rightPct = _hapticRight;
+                durationMs = _hapticMs;
+                return true;
+            }
+        }
 
         public void EnsureStarted()
         {
@@ -204,11 +294,20 @@ namespace GamePowerRgbStudio
             int br = 90;
             string label = "GSI LIVE";
 
+            int hLeft = 0, hRight = 0, hMs = 0;
+
             if (hero != null)
             {
                 // Dota 2 GSI
                 bool alive = GetBool(hero, "alive", true);
                 int hpPct = GetInt(hero, "health_percent", 100);
+                if (_prevHp > 0 && hpPct < _prevHp - 4)
+                {
+                    int drop = Math.Min(50, _prevHp - hpPct);
+                    hLeft = Math.Min(95, 35 + drop); hRight = Math.Min(85, 25 + drop); hMs = 170;
+                }
+                _prevHp = alive ? hpPct : 0;
+
                 if (!alive) { c = Color.FromArgb(120, 0, 10); br = 30; label = "DOTA DEAD"; }
                 else if (hpPct <= 25) { c = Color.FromArgb(255, 15, 15); br = 100; label = "HP " + hpPct + "%"; }
                 else if (hpPct <= 55) { c = Color.FromArgb(255, 145, 0); br = 90; label = "HP " + hpPct + "%"; }
@@ -223,6 +322,19 @@ namespace GamePowerRgbStudio
                 int burning = state != null ? GetInt(state, "burning", 0) : 0;
                 string team = GetStr(player, "team");
                 string bomb = round != null ? GetStr(round, "bomb") : "";
+
+                if (flashed > 90 && _prevFlashed <= 90) { hLeft = 80; hRight = 100; hMs = 260; }
+                else if (bomb == "exploded" && _prevBomb != "exploded") { hLeft = 100; hRight = 90; hMs = 420; }
+                else if (_prevHp > 0 && hp < _prevHp)
+                {
+                    int dmg = Math.Min(60, _prevHp - hp);
+                    hLeft = Math.Min(95, 40 + dmg); hRight = Math.Min(85, 30 + dmg); hMs = 160;
+                }
+                else if (burning > 10) { hLeft = 25; hRight = 45; hMs = 110; }
+
+                _prevHp = hp;
+                _prevFlashed = flashed;
+                _prevBomb = bomb;
 
                 if (flashed > 90) { c = Color.White; br = 100; label = "FLASHED!"; }
                 else if (burning > 10) { c = Color.FromArgb(255, 65, 0); br = 100; label = "BURNING!"; }
@@ -242,6 +354,13 @@ namespace GamePowerRgbStudio
                 _gsiBright = br;
                 _gsiLabel = label;
                 _lastPacketUtc = DateTime.UtcNow;
+                if (hMs > 0)
+                {
+                    _pendingHaptic = true;
+                    _hapticLeft = hLeft;
+                    _hapticRight = hRight;
+                    _hapticMs = hMs;
+                }
             }
         }
 

@@ -4,6 +4,28 @@ All notable changes to **Force RGB Studio** (by **Babel Software · Mustafa Bura
 
 ---
 
+## [v1.2.0] — 2026-12-12
+
+### Added
+- **Controller Firmware Update Checker (Read-Only `0x91` + Catalog):**
+  - Automatically reads hardware **VID / PID** and **Firmware Version** over BLE GATT (`0x91`) on connect and includes it in Copy Diagnostics.
+  - Compares installed firmware against `firmware-catalog.json` (with built-in offline fallback) and safely guides users to the official OEM updater (`KeyLinker`) if a newer official release exists — never performs risky unofficial OTA flashing.
+- **Hardware Vibration Intensity & Live Motor Tester:**
+  - Independent **Left Motor (Heavy / Low)** and **Right Motor (Light / High)** hardware intensity sliders (`0–100%`) saved directly to controller memory via KeyLinker `0x33`.
+  - Live **Test Left**, **Test Right**, and **Test Both** buttons powered by native `XInputSetState` (`xinput1_4.dll`).
+- **Smart Haptics Engine (Zero-Load When Disabled):**
+  - **Trigger Haptic:** Progressive tactile rumble when pulling `RT` / `LT` triggers.
+  - **In-Game GSI Haptic:** CS2 & Dota 2 damage, flashbang, burning, and bomb explosion tactile feedback.
+  - **Bass-to-Haptic:** Tactile pulse synchronized with heavy audio bass transients.
+- **One-Click Playstyle Presets (RGB + Vibration + Haptics):**
+  - **FPS Competitive:** `0%` vibration, Trigger Reactive RGB, GSI Haptic on.
+  - **Cinematic / Story:** `100%` vibration, Screen Ambilight, Trigger + Bass-to-Haptic on.
+  - **Quiet Night:** `20%` vibration, `30%` warm amber lighting, Night Mode on, haptics off.
+- **Smart Battery RGB Alerts:**
+  - Optional visual controller alerts: 3 short red pulses when wireless battery drops to `25%`, and 2 gentle emerald green pulses when charging reaches `100%`, then automatically restores active lighting.
+
+---
+
 ## [v1.1.1] — 2026-12-12
 
 ### Added
