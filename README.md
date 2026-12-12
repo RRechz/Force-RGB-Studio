@@ -4,7 +4,7 @@
 
 🌐 **Languages:** **English** · [Türkçe](docs/README.tr.md) · [Deutsch](docs/README.de.md) · [Français](docs/README.fr.md) · [Español](docs/README.es.md) · [Português](docs/README.pt.md) · [Русский](docs/README.ru.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md) · [中文](docs/README.zh.md)
 
-📖 **Developer Documentation:** [Technical Wiki & Protocol Guide (WIKI.md)](WIKI.md)
+📖 **Documentation:** [Technical Wiki (WIKI.md)](WIKI.md) · [Linux & Steam Deck Guide](linux/README.md) · [Changelog](CHANGELOG.md)
 
 ---
 
@@ -47,9 +47,12 @@ Outputs `dist\ForceRgbStudio.exe` and `dist\ForceRgbStudio-Setup.exe`.
 
 ## To-Do / Roadmap
 
-- [ ] **Official Linux support** (native BlueZ D-Bus BLE transport & desktop UI)
-- [ ] Expanded presets & community-tested controller profiles
-- [ ] Per-game Steam AppID auto-discovery
+- [x] **Official Linux & Steam Deck support** (native BlueZ D-Bus BLE transport — see [`linux/`](linux/README.md))
+- [x] **Live In-Game Reactions** (XInput Trigger/Button Reactive + Steam GSI for CS2/Dota 2 + Steam Library Scanner)
+- [x] **OpenRGB SDK Sync, Multi-Controller & Universal `devices.json` Catalog**
+- [x] **Built-in GitHub Auto-Updater (Setup & Portable)**
+- [ ] Flatpak / SteamOS Gaming Mode Decky Loader plugin
+- [ ] Expanded community-verified controller database
 
 ## Author & License
 

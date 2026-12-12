@@ -4,7 +4,7 @@
 
 🌐 **Diller:** [English](../README.md) · **Türkçe** · [Deutsch](README.de.md) · [Français](README.fr.md) · [Español](README.es.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [中文](README.zh.md)
 
-📖 **Geliştirici Dokümantasyonu:** [Teknik Wiki ve Protokol Rehberi (WIKI.md)](../WIKI.md)
+📖 **Dokümantasyon:** [Teknik Wiki (WIKI.md)](../WIKI.md) · [Linux & Steam Deck Rehberi](../linux/README.md) · [Değişiklik Günlüğü (CHANGELOG.md)](../CHANGELOG.md)
 
 ---
 
@@ -43,9 +43,12 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 ## Yapılacaklar (To-Do)
 
-- [ ] **Linux için resmi destek** (yerel BlueZ D-Bus BLE katmanı ve masaüstü arayüzü)
-- [ ] Genişletilmiş oyun profilleri ve topluluk tarafından doğrulanan yeni kontrolcü modelleri
-- [ ] Steam AppID tabanlı otomatik oyun algılama
+- [x] **Linux & Steam Deck için resmi destek** (yerel BlueZ D-Bus BLE katmanı — bkz. [`linux/`](../linux/README.md))
+- [x] **Oyun İçi Canlı Tepkiler** (XInput Tetik/Tuş Tepkili + CS2/Dota 2 Steam GSI + Steam Kütüphane Tarayıcı)
+- [x] **OpenRGB SDK Senkronizasyonu, Çoklu Kontrolcü & Evrensel `devices.json` Kataloğu**
+- [x] **Dahili GitHub Otomatik Güncelleyici (Setup & Portable)**
+- [ ] Flatpak / SteamOS Gaming Mode Decky Loader eklentisi
+- [ ] Topluluk tarafından doğrulanan yeni kontrolcü veritabanı
 
 ## Geliştirici & Lisans
 

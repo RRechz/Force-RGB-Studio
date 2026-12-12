@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to **Force RGB Studio** (by **Babel Software · Mustafa Burak Özcan / RRechz**) are documented in this file.
+
+---
+
+## [v1.1.0] — 2026-12-12
+
+### Added
+- **Live In-Game Reactions (PS5 DualSense Experience):**
+  - **Trigger & Button Reactive Mode (`xinput1_4.dll`):** Pull `RT` (throttle/fire), `LT` (brake/aim), or press face buttons to dynamically shift color and brightness in any PC game.
+  - **Steam Game State Integration (GSI) for CS2 & Dota 2:** Zero-load local listener (`127.0.0.1:47291`) reacts live to low HP, flashbangs, burning, bomb planted/defused/exploded, team side, and hero state.
+  - **One-Click Steam Library Scanner & GSI Auto-Installer:** Automatically scans installed Steam games (`libraryfolders.vdf`) and writes `gamestate_integration_forcergb.cfg` directly into CS2 / Dota 2.
+- **Desktop Ecosystem & Universal Controller Support:**
+  - **Universal Device Catalog (`devices.json`):** Community-editable JSON catalog supporting GamePower / Aolion, EasySMX, Fantech, Machenike, Thunderobot, IINE, and generic KeyLinker BLE controllers without recompiling.
+  - **OpenRGB SDK Sync (`127.0.0.1:6742`):** Synchronize your controller's live RGB color with desktop keyboards, mice, RAM, and PC case fans.
+  - **Multi-Controller Support (`+ Pair Player 2`):** Connect a second compatible controller simultaneously (Player 1 = Primary, Player 2 = Secondary or mirrored live effects).
+- **Official Linux & Steam Deck (SteamOS) Edition (`linux/`):**
+  - Native **BlueZ D-Bus** Python CLI & minimalist GUI (`force_rgb_linux.py`) with isolated user-space installer (`install-linux.sh`) compatible with immutable filesystems (SteamOS / Bazzite).
+  - WinGet package manifest template (`winget/RRechz.ForceRgbStudio.yaml`).
+- **Built-In GitHub Auto-Updater:**
+  - Automatically detects **Setup** vs **Portable** builds and downloads/applies the matching asset (`ForceRgbStudio-Setup.exe` or `ForceRgbStudio.exe`) from GitHub Releases.
+  - Silent once-per-day update check with a non-intrusive sidebar badge when a new version is available.
+- **Smart Effects & Daily Comfort:**
+  - **Night Mode (`23:00–07:00`):** Automatically caps brightness to `30%` with a warm amber tint at night.
+  - **Enhanced Audio Beat/Bass Detection:** Sharp bass transients trigger vivid pulses toward the secondary color.
+  - **Profile Import / Export (`.json`):** Back up and share Game & Quick profiles in one click.
+  - **Auto-Off on PC Lock / Sleep (`SessionSwitch` & `PowerModeChanged`):** Automatically turns off controller LEDs when locking Windows (`Win + L`) or entering sleep, and restores lighting on unlock.
+  - **Copy Controller Diagnostics & GitHub Issue Templates:** One-click privacy-safe diagnostic report (masked MAC OUI + `0xB7` lighting record) for community device support requests.
+
+### Changed & Fixed
+- **Independent Branding:** Rebranded UI and installer to **Babel Software · Force RGB Studio** with a custom multi-resolution minimalist Win32 icon (`app.ico`).
+- **Spacious `SYSTEM` Card & Dark Mode Pill Fix:** Reworked the `03 Settings` layout with scrollable spacing and eliminated white corner artifacts around rounded pill buttons in Dark and Dynamic themes.
+
+---
+
+## [v1.0.0] — 2026-12-12
+
+### Initial Release
+- Dual-channel operation: play wired over USB / 2.4GHz XInput while controlling RGB live over BLE GATT (no manual Bluetooth pairing required).
+- Notion-inspired minimalist fixed-size Windows UI with **Light**, **Dark**, and **Dynamic** (live RGB-adaptive) themes and embedded `Inter`, `Instrument Serif`, and `JetBrains Mono` typography.
+- 9 lighting modes: Solid, Breathing, Rainbow, Dual-Color Pulse, Fire, Audio Reactive, CPU Load, Screen Ambilight, and Off.
+- True hardware brightness control (`0x00–0xFF`), automatic Steam/Game profiles, in-game global hotkeys (`Ctrl+Alt+F1/F2/F3`), zero-load idle architecture, and 10 auto-detected languages.
+- Single-file portable `ForceRgbStudio.exe` and direct Windows installer `ForceRgbStudio-Setup.exe`.

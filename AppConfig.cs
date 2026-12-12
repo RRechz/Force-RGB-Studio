@@ -48,6 +48,10 @@ namespace GamePowerRgbStudio
     public class AppConfig
     {
         public string ControllerMac { get; set; }
+        public string Player2Mac { get; set; }
+        public bool OpenRgbSyncEnabled { get; set; }
+        public bool NightModeEnabled { get; set; }
+        public string LastUpdateCheckUtc { get; set; }
         public string DefaultHexColor { get; set; }
         public string SecondaryHexColor { get; set; }
         public string DefaultMode { get; set; } // Solid, Breathing, Rainbow, DualPulse, Fire, Audio, CpuLoad, Ambilight, Off
@@ -67,6 +71,10 @@ namespace GamePowerRgbStudio
         public AppConfig()
         {
             ControllerMac = "98:B6:ED:72:22:DD";
+            Player2Mac = "";
+            OpenRgbSyncEnabled = false;
+            NightModeEnabled = false;
+            LastUpdateCheckUtc = "";
             DefaultHexColor = "#00D4FF";
             SecondaryHexColor = "#A000FF";
             DefaultMode = "Solid";

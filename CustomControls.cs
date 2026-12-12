@@ -288,7 +288,9 @@ namespace GamePowerRgbStudio
 
         public PillButton()
         {
+            SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
             DoubleBuffered = true;
+            BackColor = Color.Transparent;
             Cursor = Cursors.Hand;
             Size = new Size(140, 34);
             Font = FontKit.Sans(9f, FontStyle.Bold);
@@ -304,6 +306,7 @@ namespace GamePowerRgbStudio
 
         public void ApplyTheme(ThemePalette t)
         {
+            BackColor = (Parent is RoundedPanel) ? ((RoundedPanel)Parent).FillColor : (Parent != null ? Parent.BackColor : t.CardBg);
             FillColor = t.FilledBtnBg;
             HoverColor = t.FilledBtnHover;
             FilledTextColor = t.FilledBtnText;

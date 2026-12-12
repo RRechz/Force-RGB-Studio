@@ -8,6 +8,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace GamePowerRgbStudio
 {
@@ -15,6 +16,8 @@ namespace GamePowerRgbStudio
     {
         private readonly AppConfig _config;
         private readonly KeyLinkerBle _ble = new KeyLinkerBle();
+        private readonly KeyLinkerBle _bleP2 = new KeyLinkerBle();
+        private readonly OpenRgbBridge _openRgb = new OpenRgbBridge();
         private readonly AmbilightEngine _ambilight = new AmbilightEngine();
         private readonly SystemAudioMeter _audioMeter = new SystemAudioMeter();
         private readonly SystemLoadMonitor _cpuMonitor = new SystemLoadMonitor();
@@ -47,7 +50,10 @@ namespace GamePowerRgbStudio
         private Panel[] _views;
         private Label _lblBleStatus;
         private Label _lblActiveProfile;
+        private Label _lblUpdateBadge;
         private PillButton _btnReconnect;
+        private PillButton _btnCheckUpd;
+        private bool _sessionLocked = false;
 
         // View 0: RGB Studio
         private GamepadPreviewControl _gamepadPreview;
@@ -71,7 +77,7 @@ namespace GamePowerRgbStudio
         private ComboBox _cmbAmbiRegion;
         private ModernSlider _sldAmbiSmooth;
         private Label _lblAmbiSmooth;
-        private CheckBox _chkHotkeys, _chkStartup, _chkMinTray;
+        private CheckBox _chkHotkeys, _chkStartup, _chkMinTray, _chkOpenRgb, _chkNightMode;
         private TextBox _txtMac;
 
         // Tray & Icon handle tracking (zero GDI leak)
@@ -96,6 +102,7 @@ namespace GamePowerRgbStudio
         private int _bleBusy = 0;
         private volatile bool _pendingApply = false;
         private double _effectPhase = 0;
+        private float _prevAudioPeak = 0f;
         private Color _lastSentColor = Color.Empty;
         private int _lastSentBright = -1;
 
@@ -140,7 +147,7 @@ namespace GamePowerRgbStudio
 
         private void InitializeForm()
         {
-            Text = "Force RGB — Minimal Studio";
+            Text = "Force RGB Studio — Babel Software";
             // Fixed window size — no maximize, no resize!
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
@@ -161,8 +168,8 @@ namespace GamePowerRgbStudio
                     e.Graphics.DrawLine(pen, _sidebar.Width - 1, 0, _sidebar.Width - 1, _sidebar.Height);
             };
 
-            var lblMonoTop = new Label { Text = "GAMEPOWER  ·  RGB", Font = FontKit.Mono(7.5f), ForeColor = InkMuted, AutoSize = true, Location = new Point(18, 22), Tag = "muted" };
-            var lblBrand = new Label { Text = "Force Studio.", Font = FontKit.SerifItalic(19f), ForeColor = InkDark, AutoSize = true, Location = new Point(15, 38), Tag = "primary" };
+            var lblMonoTop = new Label { Text = "BABEL SOFTWARE  ·  STUDIO", Font = FontKit.Mono(7.5f), ForeColor = InkMuted, AutoSize = true, Location = new Point(18, 22), Tag = "muted" };
+            var lblBrand = new Label { Text = "Force RGB.", Font = FontKit.SerifItalic(19f), ForeColor = InkDark, AutoSize = true, Location = new Point(15, 38), Tag = "primary" };
             var divTop = new Panel { Location = new Point(18, 78), Size = new Size(172, 1), BackColor = Hairline, Tag = "hairline" };
 
             var btnNav0 = new SidebarButton { Text = L10n.T("nav_studio"), IndexLabel = "01", Location = new Point(12, 94) };
@@ -175,6 +182,20 @@ namespace GamePowerRgbStudio
                 int idx = i;
                 _navButtons[i].Click += (s, e) => SwitchView(idx);
             }
+
+            // Silent daily update notification badge (hidden unless a newer release exists)
+            _lblUpdateBadge = new Label
+            {
+                Text = "",
+                Visible = false,
+                Cursor = Cursors.Hand,
+                Font = FontKit.Mono(7.5f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(22, 130, 75),
+                Location = new Point(16, 366),
+                Size = new Size(178, 20),
+                Tag = "status"
+            };
+            _lblUpdateBadge.Click += async (s, e) => { if (_btnCheckUpd != null) await CheckAndApplyUpdateAsync(_btnCheckUpd); };
 
             // Sidebar Quick Theme Switcher
             var lblThemeTag = new Label { Text = L10n.T("lbl_theme"), Font = FontKit.Mono(7f), ForeColor = InkMuted, AutoSize = true, Location = new Point(16, 394), Tag = "muted" };
@@ -195,7 +216,7 @@ namespace GamePowerRgbStudio
             _btnReconnect.Click += async (s, e) => await ConnectControllerAsync(false);
 
             connCard.Controls.AddRange(new Control[] { lblConnTag, _lblBleStatus, _lblActiveProfile, _btnReconnect });
-            _sidebar.Controls.AddRange(new Control[] { lblMonoTop, lblBrand, divTop, btnNav0, btnNav1, btnNav2, lblThemeTag, btnTLight, btnTDark, btnTDyn, connCard });
+            _sidebar.Controls.AddRange(new Control[] { lblMonoTop, lblBrand, divTop, btnNav0, btnNav1, btnNav2, _lblUpdateBadge, lblThemeTag, btnTLight, btnTDark, btnTDyn, connCard });
 
             // Main Content Area
             _hostPanel = new Panel { Dock = DockStyle.Fill, BackColor = PaperBg, Padding = new Padding(22, 16, 22, 16) };
@@ -216,11 +237,17 @@ namespace GamePowerRgbStudio
             Load += async (s, e) =>
             {
                 RegisterHotkeysIfEnabled();
+                SystemEvents.SessionSwitch += OnSessionSwitch;
+                SystemEvents.PowerModeChanged += OnPowerModeChanged;
                 if (_startMinimized)
                 {
                     BeginInvoke(new Action(() => Hide()));
                     // Zero boot-load: wait 6 seconds so Windows startup finishes cleanly before BLE connect
                     await Task.Delay(6000);
+                }
+                else
+                {
+                    var _ = RunSilentDailyUpdateCheckAsync();
                 }
                 await ConnectControllerAsync(false);
             };
@@ -235,6 +262,8 @@ namespace GamePowerRgbStudio
                     _tray.ShowBalloonTip(1200, "Force RGB Studio", L10n.T("tray_ball"), ToolTipIcon.Info);
                     return;
                 }
+                try { SystemEvents.SessionSwitch -= OnSessionSwitch; } catch { }
+                try { SystemEvents.PowerModeChanged -= OnPowerModeChanged; } catch { }
                 UnregisterHotkeys();
                 _config.Save();
                 _effectTimer.Stop();
@@ -246,7 +275,8 @@ namespace GamePowerRgbStudio
                 try { _audioMeter.Dispose(); } catch { }
                 try { _cpuMonitor.Dispose(); } catch { }
                 try { _gsiServer.Dispose(); } catch { }
-                Task.Run(() => { try { _ble.Dispose(); } catch { } }).Wait(350);
+                try { _openRgb.Dispose(); } catch { }
+                Task.Run(() => { try { _ble.Dispose(); } catch { } try { _bleP2.Dispose(); } catch { } }).Wait(350);
                 Program.ReleaseSingleInstanceMutex();
                 Environment.Exit(0);
             };
@@ -537,6 +567,11 @@ namespace GamePowerRgbStudio
                 }
             };
 
+            var btnExport = new PillButton { Text = L10n.T("btn_export_prof"), Location = new Point(492, 64), Size = new Size(80, 26), Filled = false, Font = FontKit.Sans(7.8f, FontStyle.Bold) };
+            btnExport.Click += (s, e) => ExportProfilesJson();
+            var btnImport = new PillButton { Text = L10n.T("btn_import_prof"), Location = new Point(578, 64), Size = new Size(80, 26), Filled = false, Font = FontKit.Sans(7.8f, FontStyle.Bold) };
+            btnImport.Click += (s, e) => ImportProfilesJson();
+
             var listCard = new RoundedPanel { Location = new Point(2, 98), Size = new Size(656, 256), FillColor = CardBg, BorderColor = Hairline, CornerRadius = 12 };
             _lvProfiles = new ListView { Location = new Point(10, 10), Size = new Size(636, 236), View = View.Details, FullRowSelect = true, BackColor = CardBg, ForeColor = InkBody, BorderStyle = BorderStyle.None, Font = FontKit.Sans(9f) };
             _lvProfiles.Columns.Add(L10n.T("col_game"), 185);
@@ -635,26 +670,29 @@ namespace GamePowerRgbStudio
                 l3, _txtProfHex, _pnlProfColor, l4, _cmbProfMode, l5, _numProfBright, btnSave, btnDel, btnScanSteam, btnInstallGsi
             });
 
-            root.Controls.AddRange(new Control[] { _chkAutoProfiles, listCard, editCard });
+            root.Controls.AddRange(new Control[] { _chkAutoProfiles, btnExport, btnImport, listCard, editCard });
         }
 
-        // ===================== VIEW 2: SETTINGS & KEYS =====================
+            // ===================== VIEW 2: SETTINGS & KEYS =====================
         private void BuildSettingsView(Panel root)
         {
+            root.AutoScroll = true;
+            root.AutoScrollMargin = new Size(0, 18);
             AddEditorialHeader(root, L10n.T("h2_tag"), L10n.T("h2_sans"), L10n.T("h2_serif"));
 
-            var cardTheme = new RoundedPanel { Location = new Point(2, 66), Size = new Size(656, 78), FillColor = CardBg, BorderColor = Hairline, CornerRadius = 12 };
+            int cw = 636;
+            var cardTheme = new RoundedPanel { Location = new Point(2, 66), Size = new Size(cw, 80), FillColor = CardBg, BorderColor = Hairline, CornerRadius = 12 };
             var lblTh = new Label { Text = L10n.T("card_theme"), Font = FontKit.Mono(7.5f), ForeColor = InkMuted, AutoSize = true, Location = new Point(18, 12), Tag = "muted" };
-            var stLight = new PillButton { Text = L10n.T("theme_light"), Location = new Point(18, 36), Size = new Size(106, 30), Font = FontKit.Sans(8.5f, FontStyle.Bold) };
-            var stDark = new PillButton { Text = L10n.T("theme_dark"), Location = new Point(132, 36), Size = new Size(106, 30), Font = FontKit.Sans(8.5f, FontStyle.Bold) };
-            var stDyn = new PillButton { Text = L10n.T("theme_dyn"), Location = new Point(246, 36), Size = new Size(114, 30), Font = FontKit.Sans(8.5f, FontStyle.Bold) };
+            var stLight = new PillButton { Text = L10n.T("theme_light"), Location = new Point(18, 36), Size = new Size(102, 30), Font = FontKit.Sans(8.5f, FontStyle.Bold) };
+            var stDark = new PillButton { Text = L10n.T("theme_dark"), Location = new Point(128, 36), Size = new Size(102, 30), Font = FontKit.Sans(8.5f, FontStyle.Bold) };
+            var stDyn = new PillButton { Text = L10n.T("theme_dyn"), Location = new Point(238, 36), Size = new Size(112, 30), Font = FontKit.Sans(8.5f, FontStyle.Bold) };
             _settingsThemeBtns = new[] { stLight, stDark, stDyn };
             stLight.Click += (s, e) => SetThemeMode("Light");
             stDark.Click += (s, e) => SetThemeMode("Dark");
             stDyn.Click += (s, e) => SetThemeMode("Dynamic");
 
-            var lblLang = new Label { Text = L10n.T("lbl_lang"), Font = FontKit.Mono(7.2f), ForeColor = InkMuted, AutoSize = true, Location = new Point(400, 12), Tag = "muted" };
-            _cmbLanguage = new ComboBox { Location = new Point(400, 38), Size = new Size(236, 26), DropDownStyle = ComboBoxStyle.DropDownList, BackColor = SubtleBg, ForeColor = InkDark, Font = FontKit.Sans(9f) };
+            var lblLang = new Label { Text = L10n.T("lbl_lang"), Font = FontKit.Mono(7.2f), ForeColor = InkMuted, AutoSize = true, Location = new Point(386, 12), Tag = "muted" };
+            _cmbLanguage = new ComboBox { Location = new Point(386, 38), Size = new Size(230, 26), DropDownStyle = ComboBoxStyle.DropDownList, BackColor = SubtleBg, ForeColor = InkDark, Font = FontKit.Sans(9f) };
             int selLangIdx = 0;
             for (int i = 0; i < L10n.SupportedLanguages.Length; i++)
             {
@@ -670,7 +708,6 @@ namespace GamePowerRgbStudio
                 if (newCode.Equals(_config.Language, StringComparison.OrdinalIgnoreCase)) return;
                 _config.Language = newCode;
                 _config.Save();
-                // Cleanly relaunch to apply new language across every control
                 _realExit = true;
                 Program.ReleaseSingleInstanceMutex();
                 Process.Start(Application.ExecutablePath);
@@ -678,11 +715,11 @@ namespace GamePowerRgbStudio
             };
             cardTheme.Controls.AddRange(new Control[] { lblTh, stLight, stDark, stDyn, lblLang, _cmbLanguage });
 
-            var cardAmbi = new RoundedPanel { Location = new Point(2, 154), Size = new Size(656, 108), FillColor = CardBg, BorderColor = Hairline, CornerRadius = 12 };
+            var cardAmbi = new RoundedPanel { Location = new Point(2, 158), Size = new Size(cw, 106), FillColor = CardBg, BorderColor = Hairline, CornerRadius = 12 };
             var lblA = new Label { Text = L10n.T("card_ambi"), Font = FontKit.Mono(7.5f), ForeColor = InkMuted, AutoSize = true, Location = new Point(18, 12), Tag = "muted" };
 
             var lReg = new Label { Text = L10n.T("lbl_region"), Font = FontKit.Sans(8.5f, FontStyle.Bold), ForeColor = InkBody, AutoSize = true, Location = new Point(18, 36) };
-            _cmbAmbiRegion = new ComboBox { Location = new Point(18, 58), Size = new Size(230, 26), DropDownStyle = ComboBoxStyle.DropDownList, BackColor = SubtleBg, ForeColor = InkDark };
+            _cmbAmbiRegion = new ComboBox { Location = new Point(18, 58), Size = new Size(220, 26), DropDownStyle = ComboBoxStyle.DropDownList, BackColor = SubtleBg, ForeColor = InkDark };
             _cmbAmbiRegion.Items.AddRange(new object[] { L10n.T("r_full"), L10n.T("r_center"), L10n.T("r_top"), L10n.T("r_bottom") });
             _cmbAmbiRegion.SelectedIndex = _config.AmbilightRegion == "Center" ? 1 : (_config.AmbilightRegion == "Top" ? 2 : (_config.AmbilightRegion == "Bottom" ? 3 : 0));
             _cmbAmbiRegion.SelectedIndexChanged += (s, e) =>
@@ -692,19 +729,18 @@ namespace GamePowerRgbStudio
                 _config.Save();
             };
 
-            var lSm = new Label { Text = L10n.T("lbl_smooth"), Font = FontKit.Sans(8.5f, FontStyle.Bold), ForeColor = InkBody, AutoSize = true, Location = new Point(276, 36) };
-            _lblAmbiSmooth = new Label { Text = _config.AmbilightSmoothing + "%", Font = FontKit.Mono(8f, FontStyle.Bold), ForeColor = InkDark, Location = new Point(588, 36), Size = new Size(46, 16), TextAlign = ContentAlignment.TopRight, Tag = "primary" };
-            _sldAmbiSmooth = new ModernSlider { Location = new Point(270, 58), Size = new Size(364, 24), Minimum = 0, Maximum = 90, Value = _config.AmbilightSmoothing };
+            var lSm = new Label { Text = L10n.T("lbl_smooth"), Font = FontKit.Sans(8.5f, FontStyle.Bold), ForeColor = InkBody, AutoSize = true, Location = new Point(264, 36) };
+            _lblAmbiSmooth = new Label { Text = _config.AmbilightSmoothing + "%", Font = FontKit.Mono(8f, FontStyle.Bold), ForeColor = InkDark, Location = new Point(568, 36), Size = new Size(46, 16), TextAlign = ContentAlignment.TopRight, Tag = "primary" };
+            _sldAmbiSmooth = new ModernSlider { Location = new Point(258, 58), Size = new Size(358, 24), Minimum = 0, Maximum = 90, Value = _config.AmbilightSmoothing };
             _sldAmbiSmooth.ValueChanged += (s, e) =>
             {
                 _lblAmbiSmooth.Text = _sldAmbiSmooth.Value + "%";
                 _config.AmbilightSmoothing = _sldAmbiSmooth.Value;
                 _config.Save();
             };
-
             cardAmbi.Controls.AddRange(new Control[] { lblA, lReg, _cmbAmbiRegion, lSm, _lblAmbiSmooth, _sldAmbiSmooth });
 
-            var cardHk = new RoundedPanel { Location = new Point(2, 272), Size = new Size(656, 134), FillColor = CardBg, BorderColor = Hairline, CornerRadius = 12 };
+            var cardHk = new RoundedPanel { Location = new Point(2, 276), Size = new Size(cw, 134), FillColor = CardBg, BorderColor = Hairline, CornerRadius = 12 };
             var lblH = new Label { Text = L10n.T("card_hk"), Font = FontKit.Mono(7.5f), ForeColor = InkMuted, AutoSize = true, Location = new Point(18, 12), Tag = "muted" };
             _chkHotkeys = new CheckBox { Text = L10n.T("chk_hk"), Location = new Point(18, 34), AutoSize = true, Checked = _config.GlobalHotkeysEnabled, ForeColor = InkDark, Font = FontKit.Sans(9f, FontStyle.Bold) };
             _chkHotkeys.CheckedChanged += (s, e) =>
@@ -714,31 +750,63 @@ namespace GamePowerRgbStudio
                 UnregisterHotkeys();
                 RegisterHotkeysIfEnabled();
             };
-
             AddKeyValueRow(cardHk, 64, L10n.T("hk_prof"), "Ctrl + Alt + F1");
             AddKeyValueRow(cardHk, 86, L10n.T("hk_mode"), "Ctrl + Alt + F2");
             AddKeyValueRow(cardHk, 108, L10n.T("hk_off"), "Ctrl + Alt + F3");
             cardHk.Controls.AddRange(new Control[] { lblH, _chkHotkeys });
 
-            var cardSys = new RoundedPanel { Location = new Point(2, 416), Size = new Size(656, 154), FillColor = CardBg, BorderColor = Hairline, CornerRadius = 12 };
-            var lblSy = new Label { Text = L10n.T("card_sys"), Font = FontKit.Mono(7.5f), ForeColor = InkMuted, AutoSize = true, Location = new Point(18, 12), Tag = "muted" };
+            // Spacious, breathing SYSTEM card (zero overlap, 2 clean button rows!)
+            var cardSys = new RoundedPanel { Location = new Point(2, 422), Size = new Size(cw, 268), FillColor = CardBg, BorderColor = Hairline, CornerRadius = 12 };
+            var lblSy = new Label { Text = L10n.T("card_sys"), Font = FontKit.Mono(7.5f), ForeColor = InkMuted, AutoSize = true, Location = new Point(18, 14), Tag = "muted" };
 
-            _chkStartup = new CheckBox { Text = L10n.T("chk_startup"), Location = new Point(18, 34), AutoSize = true, Checked = StartupHelper.IsEnabled(), ForeColor = InkBody };
+            string buildTag = "v" + AppUpdater.CurrentVersion + " · " + (AppUpdater.IsInstalledBuild() ? "Setup" : "Portable");
+            var lblVer = new Label { Text = buildTag, Font = FontKit.Mono(7.5f), ForeColor = InkMuted, Location = new Point(438, 14), Size = new Size(180, 16), TextAlign = ContentAlignment.TopRight, Tag = "muted" };
+
+            _chkStartup = new CheckBox { Text = L10n.T("chk_startup"), Location = new Point(18, 42), AutoSize = true, Checked = StartupHelper.IsEnabled(), ForeColor = InkBody };
             _chkStartup.CheckedChanged += (s, e) => StartupHelper.SetEnabled(_chkStartup.Checked);
 
-            _chkMinTray = new CheckBox { Text = L10n.T("chk_tray"), Location = new Point(18, 60), AutoSize = true, Checked = _config.MinimizeToTray, ForeColor = InkBody };
+            _chkMinTray = new CheckBox { Text = L10n.T("chk_tray"), Location = new Point(18, 68), AutoSize = true, Checked = _config.MinimizeToTray, ForeColor = InkBody };
             _chkMinTray.CheckedChanged += (s, e) => { _config.MinimizeToTray = _chkMinTray.Checked; _config.Save(); };
 
-            var lMac = new Label { Text = L10n.T("lbl_mac"), Font = FontKit.Mono(7f), ForeColor = InkMuted, AutoSize = true, Location = new Point(18, 92), Tag = "muted" };
-            _txtMac = new TextBox { Location = new Point(18, 110), Size = new Size(190, 26), Text = _config.ControllerMac, BackColor = SubtleBg, ForeColor = InkDark, BorderStyle = BorderStyle.FixedSingle, Font = FontKit.Mono(9f) };
+            _chkOpenRgb = new CheckBox { Text = L10n.T("chk_openrgb"), Location = new Point(18, 94), AutoSize = true, Checked = _config.OpenRgbSyncEnabled, ForeColor = InkBody };
+            _chkOpenRgb.CheckedChanged += (s, e) =>
+            {
+                _config.OpenRgbSyncEnabled = _chkOpenRgb.Checked;
+                _config.Save();
+                if (!_chkOpenRgb.Checked) _openRgb.Dispose();
+                else TriggerImmediateApply();
+            };
 
-            var btnScan = new PillButton { Text = L10n.T("btn_scan"), Location = new Point(220, 108), Size = new Size(156, 30), Filled = true, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
+            _chkNightMode = new CheckBox { Text = L10n.T("chk_night"), Location = new Point(18, 120), AutoSize = true, Checked = _config.NightModeEnabled, ForeColor = InkBody };
+            _chkNightMode.CheckedChanged += (s, e) =>
+            {
+                _config.NightModeEnabled = _chkNightMode.Checked;
+                _config.Save();
+                _lastSentColor = Color.Empty;
+                TriggerImmediateApply();
+            };
+
+            var hrSys = new Panel { Location = new Point(18, 152), Size = new Size(600, 1), BackColor = Hairline, Tag = "hairline" };
+
+            var lMac = new Label { Text = L10n.T("lbl_mac"), Font = FontKit.Mono(7f), ForeColor = InkMuted, AutoSize = true, Location = new Point(18, 164), Tag = "muted" };
+            _txtMac = new TextBox { Location = new Point(18, 182), Size = new Size(196, 28), Text = _config.ControllerMac, BackColor = SubtleBg, ForeColor = InkDark, BorderStyle = BorderStyle.FixedSingle, Font = FontKit.Mono(9f) };
+
+            var btnScan = new PillButton { Text = L10n.T("btn_scan"), Location = new Point(226, 179), Size = new Size(188, 32), Filled = true, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
             btnScan.Click += async (s, e) => await ConnectControllerAsync(true);
 
-            var btnOpenCfg = new PillButton { Text = L10n.T("btn_cfg_dir"), Location = new Point(386, 108), Size = new Size(134, 30), Filled = false, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
-            btnOpenCfg.Click += (s, e) => { try { Process.Start("explorer.exe", Path.GetDirectoryName(AppConfig.ConfigPath)); } catch { } };
+            var btnP2 = new PillButton { Text = L10n.T("btn_p2_scan"), Location = new Point(426, 179), Size = new Size(192, 32), Filled = false, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
+            btnP2.Click += async (s, e) => await ConnectPlayer2Async(btnP2);
 
-            cardSys.Controls.AddRange(new Control[] { lblSy, _chkStartup, _chkMinTray, lMac, _txtMac, btnScan, btnOpenCfg });
+            var btnOpenCfg = new PillButton { Text = L10n.T("btn_cfg_dir"), Location = new Point(18, 222), Size = new Size(190, 32), Filled = false, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
+            btnOpenCfg.Click += (s, e) => { DeviceCatalog.Load(); try { Process.Start("explorer.exe", Path.GetDirectoryName(AppConfig.ConfigPath)); } catch { } };
+
+            var btnDiag = new PillButton { Text = L10n.T("btn_diag"), Location = new Point(220, 222), Size = new Size(194, 32), Filled = false, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
+            btnDiag.Click += (s, e) => CopyDiagnosticsToClipboard();
+
+            _btnCheckUpd = new PillButton { Text = L10n.T("btn_check_upd"), Location = new Point(426, 222), Size = new Size(192, 32), Filled = false, Font = FontKit.Sans(8.5f, FontStyle.Bold) };
+            _btnCheckUpd.Click += async (s, e) => await CheckAndApplyUpdateAsync(_btnCheckUpd);
+
+            cardSys.Controls.AddRange(new Control[] { lblSy, lblVer, _chkStartup, _chkMinTray, _chkOpenRgb, _chkNightMode, hrSys, lMac, _txtMac, btnScan, btnP2, btnOpenCfg, btnDiag, _btnCheckUpd });
 
             root.Controls.AddRange(new Control[] { cardTheme, cardAmbi, cardHk, cardSys });
         }
@@ -746,7 +814,7 @@ namespace GamePowerRgbStudio
         private void AddKeyValueRow(Panel parent, int y, string key, string val)
         {
             var lk = new Label { Text = key, Font = FontKit.Mono(7.5f), ForeColor = InkMuted, AutoSize = true, Location = new Point(18, y), Tag = "muted" };
-            var lv = new Label { Text = val, Font = FontKit.Sans(8.8f, FontStyle.Bold), ForeColor = InkDark, Location = new Point(360, y - 2), Size = new Size(274, 18), TextAlign = ContentAlignment.TopRight, Tag = "primary" };
+            var lv = new Label { Text = val, Font = FontKit.Sans(8.8f, FontStyle.Bold), ForeColor = InkDark, Location = new Point(340, y - 2), Size = new Size(276, 18), TextAlign = ContentAlignment.TopRight, Tag = "primary" };
             parent.Controls.AddRange(new Control[] { lk, lv });
         }
 
@@ -898,7 +966,7 @@ namespace GamePowerRgbStudio
 
             _tray = new NotifyIcon
             {
-                Text = "Force RGB — Minimal Studio",
+                Text = "Force RGB Studio — Babel Software",
                 Icon = Icon,
                 ContextMenuStrip = menu,
                 Visible = true
@@ -1063,10 +1131,14 @@ namespace GamePowerRgbStudio
                     else if (mode == "Audio")
                     {
                         float peak = _audioMeter.GetPeak();
-                        double boosted = Math.Min(1.0, Math.Pow(peak, 0.72) * 1.35);
-                        sendColor = ColorUtils.Lerp(baseColor, _secondaryColor, boosted);
-                        sendBright = (int)Math.Round(bright * (0.15 + 0.85 * boosted));
-                        telemetry = "AUDIO " + (int)(peak * 100) + "%";
+                        float delta = peak - _prevAudioPeak;
+                        _prevAudioPeak = peak * 0.7f + _prevAudioPeak * 0.3f;
+                        // Bass/beat transient burst shifts sharply toward Secondary Color
+                        bool beatHit = delta > 0.14f && peak > 0.25f;
+                        double boosted = Math.Min(1.0, Math.Pow(peak, 0.70) * 1.40);
+                        sendColor = ColorUtils.Lerp(baseColor, _secondaryColor, beatHit ? 1.0 : boosted * 0.75);
+                        sendBright = (int)Math.Round(bright * (beatHit ? 1.0 : (0.15 + 0.85 * boosted)));
+                        telemetry = (beatHit ? "BEAT! " : "AUDIO ") + (int)(peak * 100) + "%";
                     }
                     else if (mode == "CpuLoad")
                     {
@@ -1087,6 +1159,18 @@ namespace GamePowerRgbStudio
                     {
                         _gsiServer.EnsureStarted();
                         _gsiServer.TryGetLiveState(baseColor, bright, out sendColor, out sendBright, out telemetry);
+                    }
+
+                    // Night Mode comfort filter (23:00–07:00 -> cap 30% + gentle warm amber tint)
+                    if (_config.NightModeEnabled && mode != "Off")
+                    {
+                        int hr = DateTime.Now.Hour;
+                        if (hr >= 23 || hr < 7)
+                        {
+                            sendColor = ColorUtils.Lerp(sendColor, Color.FromArgb(255, 155, 60), 0.55);
+                            sendBright = Math.Min(sendBright, 30);
+                            telemetry = string.IsNullOrEmpty(telemetry) ? "NIGHT 30%" : telemetry + " · NIGHT";
+                        }
                     }
 
                     // Skip UI redraw when hidden in tray (saves GPU/CPU!)
@@ -1121,6 +1205,17 @@ namespace GamePowerRgbStudio
                         _lastSentColor = sendColor;
                         _lastSentBright = sendBright;
                         if (force) UpdateBleLabel(L10n.T("st_sent") + " · " + ColorUtils.ToHex(sendColor) + "\n" + _ble.DeviceName, Color.FromArgb(22, 130, 75));
+
+                        // Push to OpenRGB desktop devices if enabled
+                        if (_config.OpenRgbSyncEnabled)
+                            _openRgb.PushColorAsync(sendColor, sendBright);
+
+                        // Push to Player 2 controller if connected (Solid uses Secondary color; animated mirrors!)
+                        if (_bleP2.IsConnected)
+                        {
+                            Color p2Col = (mode == "Solid") ? _secondaryColor : sendColor;
+                            var _p2 = _bleP2.SetSolidRgbAsync(p2Col.R, p2Col.G, p2Col.B, sendBright, 100);
+                        }
                     }
                     else
                     {
@@ -1305,6 +1400,239 @@ namespace GamePowerRgbStudio
                     var sel = (ProcItem)lb.SelectedItem;
                     _txtProfProc.Text = sel.Name;
                     _txtProfName.Text = sel.Title;
+                }
+            }
+        }
+
+        private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+        {
+            if (e.Reason == SessionSwitchReason.SessionLock)
+                HandleSystemSleepOrLock();
+            else if (e.Reason == SessionSwitchReason.SessionUnlock)
+                HandleSystemWakeOrUnlock();
+        }
+
+        private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == PowerModes.Suspend)
+                HandleSystemSleepOrLock();
+            else if (e.Mode == PowerModes.Resume)
+                HandleSystemWakeOrUnlock();
+        }
+
+        private void HandleSystemSleepOrLock()
+        {
+            if (_sessionLocked) return;
+            _sessionLocked = true;
+            try
+            {
+                if (!IsDisposed) BeginInvoke(new Action(() => { _effectTimer.Stop(); }));
+                if (_ble.IsConnected)
+                {
+                    var _ = _ble.SetSolidRgbAsync(0, 0, 0, 0, 80);
+                }
+                if (_bleP2.IsConnected)
+                {
+                    var _2 = _bleP2.SetSolidRgbAsync(0, 0, 0, 0, 80);
+                }
+            }
+            catch { }
+        }
+
+        private void HandleSystemWakeOrUnlock()
+        {
+            if (!_sessionLocked) return;
+            _sessionLocked = false;
+            try
+            {
+                if (!IsDisposed)
+                {
+                    BeginInvoke(new Action(async () =>
+                    {
+                        await Task.Delay(1200);
+                        SyncTimerLifecycle();
+                        _lastSentColor = Color.Empty;
+                        TriggerImmediateApply();
+                    }));
+                }
+            }
+            catch { }
+        }
+
+        private async Task RunSilentDailyUpdateCheckAsync()
+        {
+            try
+            {
+                DateTime last;
+                if (!string.IsNullOrEmpty(_config.LastUpdateCheckUtc) &&
+                    DateTime.TryParse(_config.LastUpdateCheckUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out last) &&
+                    (DateTime.UtcNow - last).TotalHours < 24.0)
+                    return;
+
+                await Task.Delay(3500);
+                var res = await AppUpdater.CheckForUpdatesAsync();
+                _config.LastUpdateCheckUtc = DateTime.UtcNow.ToString("o");
+                _config.Save();
+
+                if (res.Success && res.UpdateAvailable && !IsDisposed)
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        _lblUpdateBadge.Text = string.Format(L10n.T("upd_badge"), res.LatestVersion);
+                        _lblUpdateBadge.Visible = true;
+                    }));
+                }
+            }
+            catch { }
+        }
+
+        private void CopyDiagnosticsToClipboard()
+        {
+            try
+            {
+                string macFull = _ble.IsConnected ? KeyLinkerBle.FormatMac(_ble.ConnectedAddress) : (_config.ControllerMac ?? "none");
+                string macOui = macFull.Length >= 8 ? macFull.Substring(0, 8) + ":XX:XX:XX" : macFull;
+                string baseHex = _ble.Baseline24 != null ? BitConverter.ToString(_ble.Baseline24) : "(not read)";
+                string report =
+                    "Force RGB Studio Diagnostics\n" +
+                    "----------------------------\n" +
+                    "App Version : v" + AppUpdater.CurrentVersion + " (" + (AppUpdater.IsInstalledBuild() ? "Setup" : "Portable") + ")\n" +
+                    "OS          : " + Environment.OSVersion + "\n" +
+                    "Connected   : " + _ble.IsConnected + "\n" +
+                    "BLE Name    : " + (_ble.DeviceName ?? "unknown") + "\n" +
+                    "MAC OUI     : " + macOui + "\n" +
+                    "0xB7 Record : " + baseHex + "\n";
+                Clipboard.SetText(report);
+                MessageBox.Show(L10n.T("diag_copied"), "Force RGB Studio", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch { }
+        }
+
+        private void ExportProfilesJson()
+        {
+            using (var sfd = new SaveFileDialog { Filter = "JSON Profile Pack (*.json)|*.json", FileName = "ForceRgbStudio-Profiles.json" })
+            {
+                if (sfd.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    var pack = new { Profiles = _config.Profiles, QuickProfiles = _config.QuickProfiles };
+                    var ser = new System.Web.Script.Serialization.JavaScriptSerializer();
+                    File.WriteAllText(sfd.FileName, ser.Serialize(pack));
+                    MessageBox.Show(L10n.T("prof_exported"), "Force RGB Studio", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                catch (Exception ex) { MessageBox.Show(ex.Message, "Export Error", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            }
+        }
+
+        private void ImportProfilesJson()
+        {
+            using (var ofd = new OpenFileDialog { Filter = "JSON Profile Pack (*.json)|*.json" })
+            {
+                if (ofd.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    var ser = new System.Web.Script.Serialization.JavaScriptSerializer();
+                    var imported = ser.Deserialize<AppConfig>(File.ReadAllText(ofd.FileName));
+                    if (imported != null)
+                    {
+                        if (imported.Profiles != null && imported.Profiles.Count > 0) _config.Profiles = imported.Profiles;
+                        if (imported.QuickProfiles != null && imported.QuickProfiles.Count > 0) _config.QuickProfiles = imported.QuickProfiles;
+                        _config.Save();
+                        RefreshProfileList();
+                        RefreshQuickProfilesStrip();
+                        SyncTimerLifecycle();
+                        MessageBox.Show(L10n.T("prof_imported"), "Force RGB Studio", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }
+                }
+                catch (Exception ex) { MessageBox.Show(ex.Message, "Import Error", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            }
+        }
+
+        private async Task ConnectPlayer2Async(PillButton btn)
+        {
+            string orig = btn.Text;
+            btn.Enabled = false;
+            btn.Text = "...";
+            btn.Invalidate();
+            try
+            {
+                var all = await KeyLinkerBle.ScanAllControllersAsync(4500);
+                var second = all.FirstOrDefault(x => x.Item1 != _ble.ConnectedAddress);
+                if (second == null)
+                {
+                    MessageBox.Show(L10n.T("p2_none"), "Force RGB Studio", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                bool ok = await _bleP2.ConnectAsync(second.Item1);
+                if (ok)
+                {
+                    _config.Player2Mac = KeyLinkerBle.FormatMac(second.Item1);
+                    _config.Save();
+                    MessageBox.Show(L10n.T("p2_ok") + second.Item2 + " (" + _config.Player2Mac + ")", "Force RGB Studio", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    _lastSentColor = Color.Empty;
+                    TriggerImmediateApply();
+                }
+                else
+                {
+                    MessageBox.Show(L10n.T("p2_none"), "Force RGB Studio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            finally
+            {
+                if (!IsDisposed) { btn.Text = orig; btn.Enabled = true; btn.Invalidate(); }
+            }
+        }
+
+        private async Task CheckAndApplyUpdateAsync(PillButton btn)
+        {
+            string origText = btn.Text;
+            btn.Enabled = false;
+            btn.Text = L10n.T("upd_checking");
+            btn.Invalidate();
+            try
+            {
+                var res = await AppUpdater.CheckForUpdatesAsync();
+                if (!res.Success)
+                {
+                    MessageBox.Show(L10n.T("upd_err") + res.ErrorMessage, "Force RGB Studio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                if (!res.UpdateAvailable)
+                {
+                    MessageBox.Show(L10n.T("upd_latest") + "\n(v" + res.CurrentVersion + " · " + (res.IsInstalledMode ? "Setup" : "Portable") + ")", "Force RGB Studio", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                string modeStr = res.IsInstalledMode ? "Setup" : "Portable";
+                string prompt = string.Format(L10n.T("upd_avail"), res.LatestVersion, res.CurrentVersion, modeStr);
+                if (MessageBox.Show(prompt, "Force RGB Studio", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
+                    return;
+
+                if (string.IsNullOrEmpty(res.DownloadUrl))
+                {
+                    if (!string.IsNullOrEmpty(res.ReleaseUrl)) Process.Start(res.ReleaseUrl);
+                    return;
+                }
+
+                btn.Text = L10n.T("upd_downloading");
+                btn.Invalidate();
+                string file = await AppUpdater.DownloadAssetAsync(res.DownloadUrl, res.AssetName);
+                _realExit = true;
+                Program.ReleaseSingleInstanceMutex();
+                AppUpdater.LaunchDownloadedUpdateAndExit(file, res.IsInstalledMode);
+                Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(L10n.T("upd_err") + ex.Message, "Force RGB Studio", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                if (!IsDisposed)
+                {
+                    btn.Text = origText;
+                    btn.Enabled = true;
+                    btn.Invalidate();
                 }
             }
         }

@@ -162,6 +162,7 @@ namespace GamePowerRgbStudio
         public static Task<ulong> ScanForControllerAsync(int timeoutMs = 5000)
         {
             var tcs = new TaskCompletionSource<ulong>();
+            var catalog = DeviceCatalog.Load();
             var watcher = new BluetoothLEAdvertisementWatcher();
             watcher.ScanningMode = BluetoothLEScanningMode.Active;
             int resolved = 0;
@@ -170,14 +171,7 @@ namespace GamePowerRgbStudio
             {
                 string name = e.Advertisement.LocalName ?? "";
                 string mac = FormatMac(e.BluetoothAddress);
-                bool match =
-                    name.StartsWith("AL-", StringComparison.OrdinalIgnoreCase) ||
-                    name.IndexOf("NS2286", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    name.IndexOf("KeyLinker", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    mac.StartsWith("98:B6:E9") || mac.StartsWith("98:B6:EA") ||
-                    mac.StartsWith("98:B6:EC") || mac.StartsWith("98:B6:ED");
-
-                if (match && Interlocked.Exchange(ref resolved, 1) == 0)
+                if (catalog.Matches(name, mac) && Interlocked.Exchange(ref resolved, 1) == 0)
                 {
                     try { watcher.Stop(); } catch { }
                     tcs.TrySetResult(e.BluetoothAddress);
@@ -200,6 +194,41 @@ namespace GamePowerRgbStudio
                 }
             });
 
+            return tcs.Task;
+        }
+
+        public static Task<List<Tuple<ulong, string>>> ScanAllControllersAsync(int timeoutMs = 4500)
+        {
+            var tcs = new TaskCompletionSource<List<Tuple<ulong, string>>>();
+            var catalog = DeviceCatalog.Load();
+            var found = new ConcurrentDictionary<ulong, string>();
+            var watcher = new BluetoothLEAdvertisementWatcher();
+            watcher.ScanningMode = BluetoothLEScanningMode.Active;
+            int done = 0;
+
+            watcher.Received += (w, e) =>
+            {
+                string name = e.Advertisement.LocalName ?? "";
+                string mac = FormatMac(e.BluetoothAddress);
+                if (catalog.Matches(name, mac))
+                {
+                    found.AddOrUpdate(e.BluetoothAddress,
+                        string.IsNullOrEmpty(name) ? mac : name,
+                        (k, old) => string.IsNullOrEmpty(name) ? old : name);
+                }
+            };
+
+            watcher.Start();
+            Task.Delay(timeoutMs).ContinueWith(_ =>
+            {
+                if (Interlocked.Exchange(ref done, 1) == 0)
+                {
+                    try { watcher.Stop(); } catch { }
+                    var list = new List<Tuple<ulong, string>>();
+                    foreach (var kv in found) list.Add(Tuple.Create(kv.Key, kv.Value));
+                    tcs.TrySetResult(list);
+                }
+            });
             return tcs.Task;
         }
 

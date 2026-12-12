@@ -7,9 +7,10 @@ New-Item -ItemType Directory -Force -Path $dist | Out-Null
 $appOut = Join-Path $dist "ForceRgbStudio.exe"
 $legacyOut = Join-Path $dir "GamePowerRgbStudio.exe"
 $setupOut = Join-Path $dist "ForceRgbStudio-Setup.exe"
+$icoPath = Join-Path $dir "app.ico"
 
-# 1. Build single-file standalone ForceRgbStudio.exe with embedded fonts
-& $csc /nologo /target:winexe /optimize+ /out:$appOut `
+# 1. Build single-file standalone ForceRgbStudio.exe with embedded fonts & Win32 icon
+& $csc /nologo /target:winexe /optimize+ /win32icon:$icoPath /out:$appOut `
   /r:"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.dll" `
   /r:"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Core.dll" `
   /r:"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Drawing.dll" `
@@ -27,6 +28,8 @@ $setupOut = Join-Path $dist "ForceRgbStudio-Setup.exe"
   (Join-Path $dir "KeyLinkerBle.cs") `
   (Join-Path $dir "Engines.cs") `
   (Join-Path $dir "GameReactions.cs") `
+  (Join-Path $dir "Ecosystem.cs") `
+  (Join-Path $dir "Updater.cs") `
   (Join-Path $dir "AppConfig.cs") `
   (Join-Path $dir "CustomControls.cs") `
   (Join-Path $dir "MainForm.cs") `
@@ -34,8 +37,8 @@ $setupOut = Join-Path $dist "ForceRgbStudio-Setup.exe"
 
 Copy-Item $appOut $legacyOut -Force
 
-# 2. Build single-file Windows Installer (ForceRgbStudio-Setup.exe) embedding ForceRgbStudio.exe
-& $csc /nologo /target:winexe /optimize+ /out:$setupOut `
+# 2. Build single-file Windows Installer (ForceRgbStudio-Setup.exe) embedding ForceRgbStudio.exe & Win32 icon
+& $csc /nologo /target:winexe /optimize+ /win32icon:$icoPath /out:$setupOut `
   /r:"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.dll" `
   /r:"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Core.dll" `
   /r:"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Drawing.dll" `

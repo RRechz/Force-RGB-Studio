@@ -1,0 +1,21 @@
+# WinGet Package Manifest Template for Force RGB Studio
+PackageIdentifier: RRechz.ForceRgbStudio
+PackageVersion: 1.1.0
+PackageLocale: en-US
+Publisher: Mustafa Burak Özcan (RRechz)
+PublisherUrl: https://github.com/RRechz
+PackageName: Force RGB Studio
+PackageUrl: https://github.com/RRechz/Force-RGB-Studio
+License: MIT
+LicenseUrl: https://github.com/RRechz/Force-RGB-Studio/blob/main/LICENSE
+ShortDescription: Minimalist, zero-overhead RGB lighting studio for GamePower Force RGB & KeyLinker gamepads.
+Installers:
+  - Architecture: x64
+    InstallerType: exe
+    Scope: user
+    InstallerUrl: https://github.com/RRechz/Force-RGB-Studio/releases/download/v1.1.0/ForceRgbStudio-Setup.exe
+    InstallerSwitches:
+      Silent: /S
+      SilentWithProgress: /S
+ManifestType: singleton
+ManifestVersion: 1.6.0
