@@ -518,6 +518,45 @@ namespace GamePowerRgbStudio
             }
         }
 
+        /// Reads verified 4-tier battery (25/50/75/100%) and charging state via the read-only
+        /// KeyLinker power query (0x1D [0x02, 0xDF, 0xAB]) and unconditionally exits with 0x1E.
+        public async Task<Tuple<int, bool>> ReadKeyLinkerPowerAsync()
+        {
+            await _ioLock.WaitAsync();
+            try
+            {
+                if (!IsConnected) return null;
+                Tuple<int, bool> result = null;
+                try
+                {
+                    byte[] payload = await ExchangeInternalAsync(0x1D, new byte[] { 0x02, 0xDF, 0xAB }, null, 8, 2200);
+                    if (payload != null && payload.Length >= 5 && payload[1] == 0xDF && payload[2] == 0xAA)
+                    {
+                        byte status = payload[4];
+                        bool charging = (status & 0x10) != 0;
+                        int level = (status & 0x80) != 0 ? 4 : ((status & 0x40) != 0 ? 3 : ((status & 0x20) != 0 ? 2 : 1));
+                        result = Tuple.Create(level * 25, charging);
+                    }
+                }
+                catch { }
+
+                // Always return controller to NormalMode (0x1E)
+                try
+                {
+                    _serialCtr++;
+                    _nonceCtr = unchecked((byte)(_nonceCtr * 37 + 11));
+                    byte[] normPkt = BuildPacket(0x1E, new byte[0], _serialCtr, null, _nonceCtr);
+                    var w = new DataWriter();
+                    w.WriteBytes(normPkt);
+                    await Await(_writeChar.WriteValueAsync(w.DetachBuffer(), GattWriteOption.WriteWithResponse));
+                }
+                catch { }
+
+                return result;
+            }
+            finally { _ioLock.Release(); }
+        }
+
         public async Task<int?> ReadBatteryPercentAsync()
         {
             await _ioLock.WaitAsync();

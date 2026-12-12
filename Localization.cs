@@ -99,6 +99,7 @@ namespace GamePowerRgbStudio
                 { "prof_exported", "Profiller dışa aktarıldı!" }, { "prof_imported", "Profiller içe aktarıldı!" },
                 { "btn_diag", "Tanılama Kopyala" }, { "diag_copied", "Kontrolcü tanılama raporu panoya kopyalandı (GitHub Issue'ya yapıştırabilirsin)." },
                 { "upd_badge", "Yeni sürüm: v{0} →" },
+                { "bat_lbl", "Pil: %{0}" }, { "bat_chg", "⚡ Şarj" }, { "bat_low", "Kontrolcü pili düşük (%25)!" },
                 { "tray_open", "Pencereyi Aç" }, { "tray_off", "Işığı Kapat" }, { "tray_exit", "Çıkış" },
                 { "tray_ball", "Sistem tepsisinde sessizce çalışıyor." }, { "already_running", "Uygulama zaten çalışıyor (Sistem Tepsisini kontrol edin)." }
             };
@@ -149,6 +150,7 @@ namespace GamePowerRgbStudio
                 { "prof_exported", "Profiles exported!" }, { "prof_imported", "Profiles imported!" },
                 { "btn_diag", "Copy Diagnostics" }, { "diag_copied", "Controller diagnostics copied to clipboard (ready to paste into a GitHub Issue)." },
                 { "upd_badge", "Update: v{0} →" },
+                { "bat_lbl", "Battery: {0}%" }, { "bat_chg", "⚡ Charging" }, { "bat_low", "Controller battery low (25%)!" },
                 { "tray_open", "Open Window" }, { "tray_off", "Turn Off Lights" }, { "tray_exit", "Exit" },
                 { "tray_ball", "Running quietly in System Tray." }, { "already_running", "App is already running (check System Tray)." }
             };

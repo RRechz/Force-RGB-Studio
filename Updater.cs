@@ -26,7 +26,7 @@ namespace GamePowerRgbStudio
 
     public static class AppUpdater
     {
-        public const string CurrentVersion = "1.1.0";
+        public const string CurrentVersion = "1.1.1";
         private const string LatestReleaseApi = "https://api.github.com/repos/RRechz/Force-RGB-Studio/releases/latest";
         private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ForceRgbStudio";
 

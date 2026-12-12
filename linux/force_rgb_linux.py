@@ -224,6 +224,26 @@ class LinuxKeyLinkerBle:
         self._baseline24 = bytearray(rec24)
         return True
 
+    async def read_battery(self) -> tuple[int, bool] | None:
+        result = None
+        try:
+            payload = await self._exchange(0x1D, bytes([0x02, 0xDF, 0xAB]), None, 8)
+            if payload and len(payload) >= 5 and payload[1] == 0xDF and payload[2] == 0xAA:
+                status = payload[4]
+                charging = bool(status & 0x10)
+                level = 4 if (status & 0x80) else (3 if (status & 0x40) else (2 if (status & 0x20) else 1))
+                result = (level * 25, charging)
+        except Exception:
+            pass
+        try:
+            self._serial = (self._serial + 1) & 0xFF
+            self._nonce = (self._nonce * 37 + 11) & 0xFF
+            norm = build_packet(0x1E, b"", self._serial, None, self._nonce)
+            await self.client.write_gatt_char(CONFIG_WRITE, norm, response=True)
+        except Exception:
+            pass
+        return result
+
     async def disconnect(self):
         if self.client and self.client.is_connected:
             await self.client.disconnect()
@@ -246,7 +266,13 @@ async def run_cli(args):
         sys.exit(2)
 
     try:
-        if args.factory:
+        if args.battery:
+            pwr = await ble.read_battery()
+            if pwr:
+                print(f"Battery: ~{pwr[0]}% | Charging: {pwr[1]}")
+            else:
+                print("Battery query unsupported by this controller.")
+        elif args.factory:
             await ble.write_lighting_24(FACTORY_LIGHTING_24)
             print("Restored factory RGB.")
         elif args.off:
@@ -351,6 +377,7 @@ def main():
     p.add_argument("--speed", type=int, default=5, help="Effect speed 1..10")
     p.add_argument("--off", action="store_true", help="Turn RGB lights off")
     p.add_argument("--factory", action="store_true", help="Restore factory RGB record")
+    p.add_argument("--battery", action="store_true", help="Read controller battery level and charging status")
     p.add_argument("--gui", action="store_true", help="Launch minimalist desktop GUI")
     args = p.parse_args()
 

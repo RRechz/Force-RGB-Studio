@@ -4,6 +4,17 @@ All notable changes to **Force RGB Studio** (by **Babel Software · Mustafa Bura
 
 ---
 
+## [v1.1.1] — 2026-12-12
+
+### Added
+- **Live Controller Battery & Charging Indicator (KeyLinker BLE Power Query):**
+  - Reads verified 4-tier battery level (`25% / 50% / 75% / 100%`) and live charging state (`⚡ Charging`) over BLE GATT using the read-only `0x1D [0x02, 0xDF, 0xAB]` query (with unconditional `0x1E NormalMode` exit).
+  - Displayed live in the sidebar connection card and System Tray hover tooltip with gentle 60-second background polling (zero BLE congestion).
+  - Automatic low-battery Windows tray alert when running wirelessly at `25%`.
+- **Linux / Steam Deck CLI `--battery` Flag:** Added `force-rgb --battery` support to `linux/force_rgb_linux.py`.
+
+---
+
 ## [v1.1.0] — 2026-12-12
 
 ### Added

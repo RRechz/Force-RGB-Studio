@@ -49,11 +49,14 @@ namespace GamePowerRgbStudio
         private SidebarButton[] _navButtons;
         private Panel[] _views;
         private Label _lblBleStatus;
+        private Label _lblBattery;
         private Label _lblActiveProfile;
         private Label _lblUpdateBadge;
         private PillButton _btnReconnect;
         private PillButton _btnCheckUpd;
         private bool _sessionLocked = false;
+        private bool _lowBatWarned = false;
+        private System.Windows.Forms.Timer _batteryTimer;
 
         // View 0: RGB Studio
         private GamepadPreviewControl _gamepadPreview;
@@ -208,14 +211,15 @@ namespace GamePowerRgbStudio
             btnTDyn.Click += (s, e) => SetThemeMode("Dynamic");
 
             // Connection Card
-            var connCard = new RoundedPanel { Location = new Point(14, 452), Size = new Size(180, 134), FillColor = CardBg, BorderColor = Hairline, CornerRadius = 10 };
-            var lblConnTag = new Label { Text = L10n.T("lbl_conn"), Font = FontKit.Mono(7f), ForeColor = InkMuted, AutoSize = true, Location = new Point(12, 11), Tag = "muted" };
-            _lblBleStatus = new Label { Text = L10n.T("st_connecting"), Location = new Point(12, 28), Size = new Size(156, 34), ForeColor = InkBody, Font = FontKit.Sans(8.2f, FontStyle.Bold), Tag = "status" };
-            _lblActiveProfile = new Label { Text = L10n.T("prof_desktop"), Location = new Point(12, 66), Size = new Size(156, 18), ForeColor = InkMuted, Font = FontKit.Mono(7.2f), Tag = "muted" };
-            _btnReconnect = new PillButton { Text = L10n.T("btn_reconnect"), Location = new Point(12, 92), Size = new Size(156, 28), Filled = false, Font = FontKit.Sans(8.2f, FontStyle.Bold) };
+            var connCard = new RoundedPanel { Location = new Point(14, 444), Size = new Size(180, 144), FillColor = CardBg, BorderColor = Hairline, CornerRadius = 10 };
+            var lblConnTag = new Label { Text = L10n.T("lbl_conn"), Font = FontKit.Mono(7f), ForeColor = InkMuted, AutoSize = true, Location = new Point(12, 10), Tag = "muted" };
+            _lblBleStatus = new Label { Text = L10n.T("st_connecting"), Location = new Point(12, 26), Size = new Size(156, 30), ForeColor = InkBody, Font = FontKit.Sans(8f, FontStyle.Bold), Tag = "status" };
+            _lblBattery = new Label { Text = "Pil: --", Location = new Point(12, 58), Size = new Size(156, 17), ForeColor = InkMuted, Font = FontKit.Mono(7.4f, FontStyle.Bold), Tag = "status" };
+            _lblActiveProfile = new Label { Text = L10n.T("prof_desktop"), Location = new Point(12, 77), Size = new Size(156, 17), ForeColor = InkMuted, Font = FontKit.Mono(7.1f), Tag = "muted" };
+            _btnReconnect = new PillButton { Text = L10n.T("btn_reconnect"), Location = new Point(12, 102), Size = new Size(156, 28), Filled = false, Font = FontKit.Sans(8.2f, FontStyle.Bold) };
             _btnReconnect.Click += async (s, e) => await ConnectControllerAsync(false);
 
-            connCard.Controls.AddRange(new Control[] { lblConnTag, _lblBleStatus, _lblActiveProfile, _btnReconnect });
+            connCard.Controls.AddRange(new Control[] { lblConnTag, _lblBleStatus, _lblBattery, _lblActiveProfile, _btnReconnect });
             _sidebar.Controls.AddRange(new Control[] { lblMonoTop, lblBrand, divTop, btnNav0, btnNav1, btnNav2, _lblUpdateBadge, lblThemeTag, btnTLight, btnTDark, btnTDyn, connCard });
 
             // Main Content Area
@@ -269,6 +273,7 @@ namespace GamePowerRgbStudio
                 _effectTimer.Stop();
                 _gameTimer.Stop();
                 _debounceTimer.Stop();
+                if (_batteryTimer != null) _batteryTimer.Stop();
                 _tray.Visible = false;
                 _tray.Dispose();
                 try { _ambilight.Dispose(); } catch { }
@@ -1005,6 +1010,11 @@ namespace GamePowerRgbStudio
 
             _gameTimer = new System.Windows.Forms.Timer { Interval = 4000 };
             _gameTimer.Tick += (s, e) => CheckRunningGames();
+
+            // Gentle 60-second battery poll (zero BLE congestion)
+            _batteryTimer = new System.Windows.Forms.Timer { Interval = 60000 };
+            _batteryTimer.Tick += async (s, e) => await PollBatteryAsync();
+            _batteryTimer.Start();
         }
 
         private void SyncTimerLifecycle()
@@ -1049,6 +1059,8 @@ namespace GamePowerRgbStudio
                     UpdateBleLabel(L10n.T("st_connected") + " · " + _ble.DeviceName + "\n" + foundMac, Color.FromArgb(22, 130, 75));
                     _lastSentColor = Color.Empty;
                     TriggerImmediateApply();
+                    // Read live battery gently 2 seconds after initial RGB apply
+                    var _b = Task.Delay(2000).ContinueWith(_ => PollBatteryAsync());
                 }
                 else UpdateBleLabel(L10n.T("st_disconnected"), Color.Firebrick);
             }
@@ -1402,6 +1414,40 @@ namespace GamePowerRgbStudio
                     _txtProfName.Text = sel.Title;
                 }
             }
+        }
+
+        private async Task PollBatteryAsync()
+        {
+            if (!_ble.IsConnected || _sessionLocked) return;
+            try
+            {
+                var pwr = await _ble.ReadKeyLinkerPowerAsync();
+                if (pwr == null || IsDisposed) return;
+                int pct = pwr.Item1;
+                bool chg = pwr.Item2;
+                string txt = string.Format(L10n.T("bat_lbl"), pct) + (chg ? "  " + L10n.T("bat_chg") : "");
+                Color col = chg ? Color.FromArgb(22, 130, 75) : (pct <= 25 ? Color.Firebrick : (_theme != null ? _theme.InkBody : InkBody));
+
+                BeginInvoke(new Action(() =>
+                {
+                    if (_lblBattery != null) { _lblBattery.Text = txt; _lblBattery.ForeColor = col; }
+                    if (_tray != null)
+                    {
+                        string tip = "Force RGB Studio · " + txt;
+                        _tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
+                        if (!chg && pct <= 25 && !_lowBatWarned)
+                        {
+                            _lowBatWarned = true;
+                            _tray.ShowBalloonTip(3500, "Force RGB Studio", L10n.T("bat_low"), ToolTipIcon.Warning);
+                        }
+                        else if (chg || pct > 25)
+                        {
+                            _lowBatWarned = false;
+                        }
+                    }
+                }));
+            }
+            catch { }
         }
 
         private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
